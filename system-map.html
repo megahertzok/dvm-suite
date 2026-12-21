@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DVMProject system map</title>
+<meta name="claude:search" content="Interactive map of all 26 DVMProject (Digital Voice Modem) GitHub repositories and how they connect: modems and firmware, dvmhost, the dvmfne network core, consoles, bridges, SDR front ends and admin tools. Click any block for details, filter by link type, switch between runtime traffic and code dependencies, and play animated call-flow scenarios. Looks like an architectural system diagram with a searchable repository table.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#ecebe6);--mute:light-dark(#5b5b57,#a3a29c);--plane:light-dark(#d8d8d4,#2c2c2a);--line:light-dark(#111,#ecebe6);--acc:#ffe600;--accink:#111;
+--e-net:light-dark(#111,#f4f3ee);--e-serial:light-dark(#2f63a8,#7fb0f0);--e-rf:light-dark(#b8432a,#f08a6e);--e-audio:light-dark(#7a3fa0,#c99be6);--e-rest:light-dark(#8a8a85,#8f8e88);--e-meta:light-dark(#0d7a5f,#4fd1a8);--e-config:light-dark(#a07800,#e2c14a);--e-code:light-dark(#555,#bbb);--e-data:light-dark(#b3557a,#ef9bbd)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:500;line-height:1.05;margin:0}
+a{color:inherit}
+.wrap{max-width:1320px;margin:0 auto;padding:0 20px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:36px 0 20px}
+header h1{font-size:clamp(32px,4.6vw,52px);max-width:22ch}
+header p{max-width:70ch;color:var(--mute);margin:14px 0 0}
+.facts{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:20px}
+.facts div{border-left:3px solid var(--line);padding-left:10px}
+.facts b{display:block;font-size:26px;font-weight:500;line-height:1.1}
+.facts span{font-size:13px;color:var(--mute)}
+</style>
+<header class="wrap">
+  <h1>Every DVM repository ends up talking to one hub: the FNE</h1>
+  <p>Radios, V.24 gear, SDRs, scanners and USRP nodes enter through modems and adapters on the left. <b>dvmhost</b> turns modem traffic into network traffic. <b>dvmfne</b> switches it to consoles, bridges, patches and tools on the right. Click a block, pick a scenario, or switch to the code view to see what is built from what.</p>
+  <div class="facts" id="facts"></div>
+</header>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--plane);border-bottom:1px solid var(--plane)}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:none;padding:0 14px;min-height:40px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--plane);background:none;border-radius:20px;padding:0 12px;min-height:36px;font-size:14px}
+.chip i{width:18px;height:3px;border-radius:2px;background:var(--c)}
+.chip[aria-pressed=false]{opacity:.4}
+.lbl{font-size:13px;color:var(--mute);margin-right:4px}
+.main{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding:16px 0 8px}
+@media(min-width:1150px){.main{grid-template-columns:minmax(0,1fr) 340px}}
+.mapbox{background:var(--plane);border-radius:10px;padding:8px}
+#map{display:block;width:100%;min-width:860px;height:auto}
+#map text{font-family:"Hanken Grotesk",system-ui,sans-serif}
+.node rect{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+.node.bin rect{fill:light-dark(#efefec,#383836)}
+.node.ext rect{fill:none;stroke-dasharray:5 4;stroke:var(--mute)}
+.node.lib rect{fill:light-dark(#efefec,#383836);stroke-dasharray:2 3}
+.node.hub rect{fill:var(--acc);stroke:#111;stroke-width:2.5}
+.node.hub text{fill:#111}
+.node text{fill:var(--ink);font-size:13px;pointer-events:none}
+.node .sub{font-size:10.5px;fill:var(--mute)}
+.node.hub .sub{fill:#333}
+.node{cursor:pointer;transition:opacity .2s}
+.node.sel rect{stroke:var(--acc);stroke-width:4}
+.node.hub.sel rect{stroke:#111;stroke-width:4}
+.edge{fill:none;stroke-width:1.8;transition:opacity .2s,stroke-width .2s}
+.edge.code{stroke-dasharray:6 4}.edge.rest{stroke-dasharray:3 3}.edge.config{stroke-dasharray:1 4;stroke-linecap:round;stroke-width:2.4}
+.dim{opacity:.1}
+.edge.hot{stroke-width:3.6}
+.zone{fill:none;stroke:none}
+.zl{font-size:12px;fill:var(--mute);letter-spacing:.02em}
+.dot{fill:var(--acc);stroke:#111;stroke-width:2}
+.tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:5px;max-width:280px;opacity:0;transition:opacity .12s;z-index:9}
+</style>
+<section class="wrap">
+  <div class="bar">
+    <span class="lbl">View</span>
+    <div class="seg" id="mode">
+      <button data-m="run" aria-pressed="true">Runtime traffic</button>
+      <button data-m="code" aria-pressed="false">Code dependencies</button>
+      <button data-m="all" aria-pressed="false">Both</button>
+    </div>
+    <span class="lbl" style="margin-left:10px">Links</span>
+    <div id="chips" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+  </div>
+  <div class="main">
+    <div>
+      <div class="mapbox scroll"><svg id="map" viewBox="0 0 1200 820" role="img" aria-label="Diagram of DVMProject repositories and their connections"></svg></div>
+      <p style="font-size:13px;color:var(--mute);margin:8px 2px 0">Solid outline: repository. Grey fill: a program built from the dvmhost repo. Dashed outline: outside hardware or software. Dotted: shared library. Yellow: the FNE hub. Scroll sideways on small screens.</p>
+    </div>
+    <aside id="panel"></aside>
+  </div>
+</section>
+<div class="tip" id="tip"></div>
+
+<style>
+#panel{border:1.5px solid var(--line);border-radius:10px;padding:18px;align-self:start}
+@media(min-width:1150px){#panel{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+#panel h2{font-size:26px}
+#panel .k{font-size:13px;color:var(--mute);margin-top:4px}
+#panel .meta{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#panel .meta span{background:var(--plane);border-radius:4px;padding:2px 8px;font-size:13px}
+#panel h3{font-size:15px;font-weight:700;margin:16px 0 6px}
+#panel ul{list-style:none;padding:0;margin:0}
+#panel li{padding:7px 0;border-top:1px solid var(--plane);font-size:14px;line-height:1.35}
+#panel li button{border:0;background:none;padding:0;font-weight:700;text-decoration:underline;text-decoration-color:var(--acc);text-decoration-thickness:3px;text-underline-offset:3px}
+#panel li i{display:inline-block;width:14px;height:3px;border-radius:2px;background:var(--c);vertical-align:middle;margin-right:6px}
+#panel li small{display:block;color:var(--mute);font-size:13px;margin-top:2px}
+#panel .gh{display:inline-block;margin-top:14px;font-weight:700}
+</style>
+
+<style>
+.scen{background:var(--ink);color:var(--bg);margin-top:28px;padding:36px 0}
+.scen h2{font-size:clamp(28px,3.4vw,40px)}
+.scen p.lead{color:light-dark(#bdbcb6,#55544f);max-width:65ch;margin:10px 0 18px}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.sgrid button{text-align:left;background:none;border:1.5px solid light-dark(#555,#bbb);border-radius:8px;padding:12px 14px;color:inherit;min-height:44px}
+.sgrid button b{display:block;font-weight:700}
+.sgrid button span{font-size:13px;opacity:.75}
+.sgrid button[aria-pressed=true]{background:var(--acc);color:#111;border-color:var(--acc)}
+#steps{margin:18px 0 0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#steps li{font-size:14px}
+#steps li.n{background:var(--bg);color:var(--ink);border-radius:4px;padding:3px 9px;font-weight:700}
+#steps li.n.on{background:var(--acc);color:#111}
+#stepnote{margin-top:12px;max-width:80ch;font-size:15px}
+</style>
+<section class="scen">
+  <div class="wrap">
+    <h2>Trace a call through the stack</h2>
+    <p class="lead">Each scenario lights up the path on the map above and runs a packet along it. Click one, then scroll up to watch.</p>
+    <div class="sgrid" id="scens"></div>
+    <ol id="steps"></ol>
+    <div id="stepnote"></div>
+  </div>
+</section>
+
+<style>
+.repos{padding:36px 0 20px}
+.repos h2{font-size:clamp(28px,3.4vw,40px)}
+.repos .top{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end;margin-bottom:14px}
+.repos input{font:inherit;font-size:16px;padding:8px 12px;border:1.5px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-height:44px;width:260px}
+.langs{display:flex;height:14px;border-radius:3px;overflow:hidden;margin:10px 0 4px;max-width:640px}
+.langs div{height:100%}
+.lk{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute)}
+.lk i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:700;font-size:13px;border-bottom:2px solid var(--line);padding:8px 10px 8px 0;white-space:nowrap}
+th button{border:0;background:none;padding:0;font-weight:700}
+td{border-bottom:1px solid var(--plane);padding:9px 10px 9px 0;vertical-align:top}
+td.num{font-variant-numeric:tabular-nums}
+tr.go{cursor:pointer}tr.go:hover td{background:var(--plane)}
+td .rn{font-weight:700}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+footer{border-top:1px solid var(--plane);padding:18px 0 40px;font-size:13px;color:var(--mute)}
+footer p{max-width:90ch;margin:6px 0}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<section class="repos wrap">
+  <div class="top">
+    <div>
+      <h2>All 26 repositories</h2>
+      <div class="langs" id="langs"></div>
+      <div class="lk" id="lk"></div>
+    </div>
+    <input id="q" type="search" placeholder="Filter by name, role or language" aria-label="Filter repositories">
+  </div>
+  <table class="stack" id="tbl">
+    <thead><tr><th><button data-s="name">Repository</button></th><th><button data-s="layer">Role</button></th><th><button data-s="lang">Language</button></th><th><button data-s="stars">Stars</button></th><th><button data-s="upd">Last push</button></th><th>What it does</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+<footer class="wrap">
+  <p>Built from the DVMProject GitHub org listing (star counts and push dates as captured on 26 Sep 2026), each repo's README, its <code>.gitmodules</code>, and source/config files for repos without a README. dvm_mgmt has no description and could not be read publicly, so its role is unknown.</p>
+  <p>DVMProject states its software is for hobbyist use only and must never be used in public-safety or life-safety applications. Its README also says the team won't support configs written or modified by AI tools.</p>
+</footer>
+
+<script>
+{
+const ET={net:["FNE peer network","--e-net"],serial:["Modem / serial","--e-serial"],rf:["RF, I/Q, radio audio","--e-rf"],audio:["UDP audio","--e-audio"],meta:["FNE metadata port","--e-meta"],rest:["REST API","--e-rest"],config:["Config files","--e-config"],data:["Other data","--e-data"],code:["Code / build","--e-code"]};
+const RUN=new Set(["net","serial","rf","audio","meta","rest","config","data"]);
+// x columns
+const C=[95,290,490,690,905,1105];
+// kind: repo | bin | ext | lib | hub
+const N=[
+// outside world
+["radio","Radios & repeaters",C[0],95,"ext","Outside world","Subscriber radios and the analog FM repeater or base station that a DVM modem turns into a digital site."],
+["quantar","Quantar / V.24 gear",C[0],230,"ext","Outside world","Commercial P25 equipment with a TIA V.24 interface, such as Motorola Quantar base stations."],
+["sdrhw","SDR hardware",C[0],345,"ext","Outside world","RTL-SDR, HackRF, USRP, LimeSDR and similar radios, reached through osmosdr/SoapySDR."],
+["mmdvmmulti","MMDVM-Multi",C[0],445,"ext","Outside world","Third-party multi-carrier channelizer that splits one wideband SDR into several narrowband channels."],
+["trunkrec","trunk-recorder",C[0],560,"ext","Outside world","Popular open-source trunked-radio scanner/recorder. Two DVM plugins run inside it."],
+["usrpnet","USRP / AllStar nodes",C[0],680,"ext","Outside world","Anything that speaks USRP UDP audio, commonly AllStarLink and similar ham linking systems."],
+// modem layer
+["dvmv1","dvmv1",C[1],65,"repo","Modem hardware","The official DVM-V1 duplex modem board. Fully software-calibrated (no trimpots), connects to a radio over RJ45, runs dvmfirmware."],
+["dvmfirmware","dvmfirmware",C[1],145,"repo","Modem firmware","Repeater modem firmware forked from MMDVM. Does the actual DMR/P25/NXDN baseband reception and waveform generation on STM32F4/F7 or Arduino Due boards."],
+["dvmfirmware-hs","dvmfirmware-hs",C[1],225,"repo","Modem firmware","Hotspot firmware forked from MMDVM_HS. Runs on STM32F103 boards with an ADF7021 RF chip, so the modem is the radio."],
+["dvmv24","dvmv24",C[1],305,"repo","Modem hardware","DVM-V24 USB adapter board plus firmware. Replaces Cisco routers and WIC cards for putting a Quantar on a DVM network."],
+["dvmbbsdr","dvmbbsdr",C[1],385,"repo","SDR front end","Baseband SDR modem. Does DVM waveforms in software on SDR hardware and presents each channel to dvmhost as a virtual serial modem. Marked extremely alpha."],
+["dvmsdrmulti","dvmsdrmulti",C[1],455,"repo","SDR front end","Virtual modems backed by MMDVM-Multi channels: I/Q over UDP on one side, a PTY that looks like a modem to dvmhost on the other."],
+["dvmtrstream","dvmtrstream",C[1],560,"repo","Scanner adapter","trunk-recorder plugin that streams per-talkgroup call audio over UDP to dvmbridge, which re-vocodes it onto the network. Has an analog build too."],
+["dvmtrp25stream","dvmtrp25stream",C[1],625,"repo","Scanner adapter","trunk-recorder plugin that joins the FNE as a normal peer and forwards P25 Phase 1 IMBE frames directly, no re-vocoding. FDMA only, no Phase 2."],
+["dvmusrp","dvmusrp",C[1],690,"repo","Audio adapter","Small C# helper that translates dvmbridge UDP audio to and from USRP UDP audio."],
+// host
+["dvmhost_monitor","dvmhost_monitor",C[2],65,"repo","Host add-on","Node.js script for a Raspberry Pi. Reads the dvmhost config and network interfaces and draws status on an I2C OLED display."],
+["dvmmon","dvmmon",C[2],145,"bin","Host tool","Text UI for semi-realtime monitoring of dvmhost instances. Built from the dvmhost repo when TUI support is on."],
+["dvmhost","dvmhost",C[2],275,"repo","Host software","The flagship repo and the program of the same name. dvmhost drives the modem and runs the DMR/P25/NXDN repeater, trunking and DFSI logic. The same repo also builds dvmfne, dvmbridge, dvmpatch, dvmcmd and the TUI tools."],
+["iden-channel-calculator","iden-channel-calculator",C[2],430,"repo","Config helper","Python CLI that computes P25 iDEN channel info and iden_table.dat entries. A rewrite of the script that ships in dvmhost."],
+["iden-calc-web","iden-calc-web",C[2],500,"repo","Config helper","Browser version of the iDEN table and frequency calculator (TypeScript, Vue/Vite). Hosted on dvmproject.io."],
+// core
+["sysview","sysview",C[3],200,"bin","FNE tool","Text UI for near-realtime monitoring of a dvmfne. Built from the dvmhost repo."],
+["dvmfne","dvmfne",C[3],355,"hub","Network core","Fixed Network Equipment: the central switch. Every host, bridge, console and tool peers to it. Uses a traffic port (62031 in the examples) plus a metadata port at base+1. FNEs can also peer with each other."],
+["tged","tged",C[3],485,"bin","FNE tool","Text UI editor for the FNE's talkgroup_rules file. Built from the dvmhost repo."],
+["peered","peered",C[3],545,"bin","FNE tool","Text UI editor for the FNE's peer list (who may connect). Built from the dvmhost repo."],
+["dvmbridge","dvmbridge",C[3],640,"bin","FNE peer","Analog/PCM audio bridge built from the dvmhost repo. Takes sound card or UDP audio and vocodes it in real time onto an FNE talkgroup."],
+// peers / apps
+["dvmconsole","dvmconsole",C[4],95,"repo","FNE peer app","Windows desktop dispatch console (C#/.NET). Multi-talkgroup monitoring, PTT, alert tones, patches, recording. Supports P25, DMR, NXDN and analog."],
+["dvmpatch","dvmpatch",C[4],185,"bin","FNE peer","Talkgroup patching utility built from the dvmhost repo. Patches talkgroups of the same digital mode together."],
+["dvmloc","dvmloc",C[4],290,"repo","FNE peer app","C# FNE peer that ingests radio location reports (Motorola P25 inband today) and outputs to console, GeoJSON or TAK. Beta."],
+["kfdekc","kfdekc",C[4],410,"repo","Key management","Fork of the KFDtool UI. Manages the FNE's encrypted key container (EKC) remotely over the metadata port, including UKEK and LLA keys, and keyloads radios via KFDshield."],
+["pydvm","pydvm",C[4],510,"repo","Library","Python library. DVMRest talks to the REST API with automatic re-auth; DVMPeerLink logs in as a peer to query things like loaded keys."],
+["dvmprov","dvmprov",C[4],590,"repo","Admin web app","Python web app for provisioning a converged FNE over REST. Archived. No built-in auth, so the README says to put it behind a reverse proxy."],
+["dvmcmd","dvmcmd",C[4],670,"bin","Admin CLI","Command-line remote control for dvmhost and dvmfne via their REST APIs. Built from the dvmhost repo."],
+// right
+["tak","TAK server / mesh",C[5],290,"ext","Outside world","Team Awareness Kit mapping clients and servers. dvmloc can push positions to it (still needs testing)."],
+["kfdshield","KFDshield",C[5],410,"ext","Outside world","Keyfill hardware used with kfdekc to load keys into radios. The original KFDtool device is not supported."],
+["dvmdocs","dvmdocs",C[5],565,"repo","Docs","Jupyter Book source for the official documentation site on Read the Docs."],
+["DVMProject.github.io","DVMProject.github.io",C[5],635,"repo","Docs","Source of the main DVMProject website."],
+["dvm_mgmt","dvm_mgmt",C[5],705,"repo","Unknown","Listed in the org with no description. Its contents could not be read publicly, so its role is unknown."],
+// libs
+["STM32F10X_Platform","STM32F10X_Platform",200,790,"lib","Platform library","Trimmed STM32F1 vendor library, patched for DVM hotspot firmware (C++ constructors, stack pointer, USB)."],
+["STM32F4XX_Platform","STM32F4XX_Platform",360,790,"lib","Platform library","Trimmed STM32F4 vendor library, patched for DVM firmware. Used by both repeater and hotspot firmware."],
+["STM32F7XX_Platform","STM32F7XX_Platform",520,790,"lib","Platform library","Trimmed STM32F7 vendor library, patched for DVM firmware."],
+["dvmvocoder","dvmvocoder",720,790,"lib","Shared library","The IMBE vocoder from dvmhost split out as a standalone shared library (libvocoder) so other apps can use it."],
+["fnecore","fnecore",905,790,"lib","Shared library","C# library that implements the FNE peer protocol. The common base for .NET peers."]
+];
+// repo stats: lang, stars, updated (from org listing snapshot)
+const R={fnecore:["C#",4,"2026-09-26"],dvmconsole:["C#",12,"2026-09-26"],dvmhost:["C++",107,"2026-09-26"],dvmfirmware:["C++",22,"2026-09-24"],"dvmfirmware-hs":["C++",17,"2026-09-21"],kfdekc:["C#",1,"2026-09-18"],dvmbbsdr:["C++",0,"2026-09-02"],dvmvocoder:["C++",4,"2026-08-18"],dvm_mgmt:["HTML",0,"2026-08-17"],"DVMProject.github.io":["HTML",1,"2026-08-12"],dvmsdrmulti:["C++",0,"2026-08-11"],pydvm:["Python",0,"2026-07-06"],dvmtrp25stream:["C++",0,"2026-07-05"],dvmtrstream:["C++",1,"2026-07-04"],dvmloc:["C#",1,"2026-05-07"],"iden-calc-web":["TypeScript",0,"2025-10-20"],dvmv1:["HTML",4,"2025-06-17"],dvmdocs:["TeX",0,"2025-03-24"],dvmv24:["C",5,"2024-12-15"],dvmusrp:["C#",0,"2024-10-22"],dvmprov:["JavaScript",2,"2024-10-03"],STM32F7XX_Platform:["C",0,"2024-07-26"],STM32F4XX_Platform:["C",0,"2024-01-06"],dvmhost_monitor:["JavaScript",0,"2024-01-01"],"iden-channel-calculator":["Python",1,"2023-03-22"],STM32F10X_Platform:["C",0,"2022-03-09"]};
+const E=[
+["radio","dvmfirmware","rf","Baseband audio through the radio interface (DVM-V1 RJ45 or other boards)"],
+["radio","dvmfirmware-hs","rf","Over-the-air RF from the ADF7021 chip"],
+["dvmfirmware","dvmhost","serial","Modem protocol over UART or USB"],
+["dvmfirmware-hs","dvmhost","serial","Modem protocol over Pi GPIO UART or USB"],
+["quantar","dvmv24","serial","TIA V.24 synchronous serial"],
+["dvmv24","dvmhost","serial","USB serial, dvmhost in DFSI mode (V.24 firmware 2.0+)"],
+["sdrhw","dvmbbsdr","rf","I/Q samples via osmosdr"],
+["dvmbbsdr","dvmhost","serial","Virtual modem on a PTY such as /tmp/dvm0"],
+["sdrhw","mmdvmmulti","rf","Wideband I/Q"],
+["mmdvmmulti","dvmsdrmulti","rf","Per-channel I/Q over UDP"],
+["dvmsdrmulti","dvmhost","serial","Virtual modem on a PTY, one per channel"],
+["sdrhw","trunkrec","rf","Scans a trunked radio system"],
+["trunkrec","dvmtrstream","data","Loaded as plugin libdvmtrstream.so"],
+["trunkrec","dvmtrp25stream","data","Loaded as plugin libdvmtrp25stream.so"],
+["dvmtrstream","dvmbridge","audio","Call audio over UDP, one port per talkgroup"],
+["dvmtrp25stream","dvmfne","net","Logs in as a standard peer, sends IMBE voice frames"],
+["usrpnet","dvmusrp","audio","USRP UDP audio"],
+["dvmusrp","dvmbridge","audio","dvmbridge UDP audio"],
+["dvmhost","dvmfne","net","Peer link, traffic port 62031 in the examples"],
+["dvmbridge","dvmfne","net","Peer link, vocodes analog/PCM to and from digital"],
+["dvmpatch","dvmfne","net","Peer link, patches talkgroups of the same mode"],
+["dvmconsole","dvmfne","net","Peer link for dispatch: monitor, PTT, alerts, FNE-supplied keys"],
+["dvmloc","dvmfne","net","Peer link, receives location reports"],
+["dvmloc","tak","data","Positions out to TAK (needs testing)"],
+["kfdekc","dvmfne","meta","Metadata port (base+1, 62032 in examples): edits the key container"],
+["kfdekc","kfdshield","data","Drives the keyfill device"],
+["kfdshield","radio","data","Loads keys into radios"],
+["pydvm","dvmfne","rest","DVMRest calls such as /peer/list; DVMPeerLink peer queries"],
+["pydvm","dvmhost","rest","DVMRest against a host's REST API"],
+["dvmprov","dvmfne","rest","Provisions peers and talkgroups over REST (port 9990 in its example)"],
+["dvmcmd","dvmhost","rest","Remote control commands"],
+["dvmcmd","dvmfne","rest","Remote control commands"],
+["dvmmon","dvmhost","data","Live monitoring in a terminal UI"],
+["sysview","dvmfne","data","Live monitoring in a terminal UI"],
+["tged","dvmfne","config","Edits talkgroup_rules.yml"],
+["peered","dvmfne","config","Edits peer_list.dat"],
+["dvmhost_monitor","dvmhost","config","Reads /opt/dvmhost/config.yml for its OLED status"],
+["iden-channel-calculator","dvmhost","config","Generates iden_table.dat entries"],
+["iden-calc-web","dvmhost","config","Generates iden_table.dat entries in a browser"],
+["dvmhost","dvmv1","data","dvmhost --boot puts the V1 into its USB bootloader for flashing"],
+// code
+["dvmhost","dvmfirmware","code","Git submodule at src/fw/modem"],
+["dvmhost","dvmfirmware-hs","code","Git submodule at src/fw/hotspot"],
+["dvmhost","dvmv24","code","Git submodule at src/fw/v24"],
+["dvmfirmware","STM32F4XX_Platform","code","Git submodule"],
+["dvmfirmware","STM32F7XX_Platform","code","Git submodule"],
+["dvmfirmware-hs","STM32F10X_Platform","code","Git submodule"],
+["dvmfirmware-hs","STM32F4XX_Platform","code","Git submodule"],
+["dvmv1","dvmfirmware","code","Flashed with Makefile.STM32F4_DVMV1"],
+["dvmconsole","fnecore","code","Git submodule (peer protocol)"],
+["kfdekc","fnecore","code","Git submodule (peer protocol)"],
+["dvmloc","fnecore","code","Git submodule (peer protocol)"],
+["dvmconsole","dvmvocoder","code","Needs libvocoder.dll next to the exe"],
+["dvmvocoder","dvmhost","code","Split out of dvmhost's src/vocoder"],
+["dvmfne","dvmhost","code","Built from the dvmhost repo"],
+["dvmbridge","dvmhost","code","Built from the dvmhost repo"],
+["dvmpatch","dvmhost","code","Built from the dvmhost repo"],
+["dvmcmd","dvmhost","code","Built from the dvmhost repo"],
+["dvmmon","dvmhost","code","Built from the dvmhost repo"]
+];
+const SC=[
+{t:"Repeater call to a dispatcher",s:"Analog repeater turned digital",ch:[["radio","dvmfirmware","dvmhost","dvmfne","dvmconsole"]],n:["A subscriber keys up. The repeater's receiver audio goes into the DVM modem.","dvmfirmware demodulates P25/DMR/NXDN and hands frames to the host over serial.","dvmhost runs the repeater logic and sends the call to its FNE as a peer.","dvmfne checks talkgroup rules and switches the call to every peer affiliated with that talkgroup.","dvmconsole plays it on the dispatcher's talkgroup card."]},
+{t:"Quantar onto the network",s:"V.24 DFSI, no Cisco WIC cards",ch:[["quantar","dvmv24","dvmhost","dvmfne","dvmconsole"]],n:["The Quantar outputs V.24 synchronous serial.","The DVM-V24 board converts it to USB serial.","dvmhost runs in DFSI mode instead of air-interface mode.","The FNE switches it like any other site.","Dispatch hears it on the console."]},
+{t:"Scanner feed, digital",s:"P25 Phase 1 straight from trunk-recorder",ch:[["sdrhw","trunkrec","dvmtrp25stream","dvmfne","dvmconsole"]],n:["An SDR feeds trunk-recorder.","trunk-recorder follows the trunked system.","dvmtrp25stream logs in to the FNE as a peer and forwards raw IMBE frames. No re-vocoding.","The FNE maps the talkgroup into DVM.","Consoles hear the scanned traffic natively."]},
+{t:"Scanner feed, audio",s:"Any mode trunk-recorder decodes",ch:[["sdrhw","trunkrec","dvmtrstream","dvmbridge","dvmfne"]],n:["An SDR feeds trunk-recorder.","trunk-recorder decodes the call to audio.","dvmtrstream sends that audio over UDP, one port per talkgroup.","dvmbridge vocodes it into a DVM digital mode.","The FNE switches it to listeners."]},
+{t:"AllStar link",s:"USRP audio both ways",ch:[["usrpnet","dvmusrp","dvmbridge","dvmfne","dvmhost","dvmfirmware","radio"]],n:["An AllStar node sends USRP UDP audio.","dvmusrp translates it to dvmbridge's UDP format.","dvmbridge vocodes it to digital.","The FNE routes it to the talkgroup.","dvmhost transmits it on the repeater.","The modem generates the waveform.","Radios hear it over the air."]},
+{t:"Encryption keys",s:"One key set for radios and consoles",ch:[["kfdekc","dvmfne","dvmconsole"],["kfdekc","kfdshield","radio"]],n:["kfdekc edits the FNE's key container over the metadata port.","The FNE holds the keys and can supply them to consoles.","dvmconsole decrypts with FNE-supplied keys, no local file needed.","In parallel, kfdekc drives a KFDshield to load the same keys into radios."]},
+{t:"Radio locations to TAK",s:"Inband GPS to a map",ch:[["radio","dvmfirmware","dvmhost","dvmfne","dvmloc","tak"]],n:["A Motorola P25 radio sends inband location with its call.","The modem passes it up.","dvmhost forwards it.","The FNE delivers it to peers.","dvmloc extracts the position.","TAK clients show the unit on a map."]},
+{t:"SDR repeater",s:"No analog radio at all",ch:[["sdrhw","dvmbbsdr","dvmhost","dvmfne"],["sdrhw","mmdvmmulti","dvmsdrmulti","dvmhost"]],n:["The SDR captures I/Q.","dvmbbsdr does the modem work in software, or MMDVM-Multi channelizes for dvmsdrmulti.","Each channel appears to dvmhost as a normal serial modem on a PTY.","From there it is an ordinary site on the FNE."]},
+{t:"Admin and automation",s:"REST and config tools",ch:[["dvmprov","dvmfne"],["pydvm","dvmfne"],["dvmcmd","dvmhost"],["tged","dvmfne"],["peered","dvmfne"]],n:["dvmprov, pydvm and dvmcmd talk to the REST API. Keep it off the open internet; the docs recommend a reverse proxy.","tged and peered edit the FNE's talkgroup rules and peer list files.","dvmcmd also controls dvmhost directly."]},
+{t:"Flash a DVM-V1",s:"Build chain for the modem",ch:[["STM32F4XX_Platform","dvmfirmware","dvmv1"],["dvmhost","dvmv1"]],n:["STM32F4XX_Platform supplies the vendor library.","dvmfirmware builds with Makefile.STM32F4_DVMV1.","dvmhost --boot puts the board into its bootloader, then stm32flash writes the image."]}
+];
+
+const byId=Object.fromEntries(N.map(n=>[n[0],{id:n[0],label:n[1],x:n[2],y:n[3],k:n[4],role:n[5],d:n[6]}]));
+const W=152,H=36;
+const svg=document.getElementById('map');
+const ns="http://www.w3.org/2000/svg";
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let mode="run",on=new Set(Object.keys(ET)),sel=null,scen=null,anim=0;
+
+// facts
+const repoN=N.filter(n=>n[4]!=="ext"&&(n[4]!=="bin"));
+const langs={};Object.values(R).forEach(r=>langs[r[0]]=(langs[r[0]]||0)+1);
+const bins=N.filter(n=>n[4]==="bin").length+2; // + dvmhost, dvmfne
+document.getElementById('facts').innerHTML=[[Object.keys(R).length,"repositories"],[bins,"programs built from dvmhost"],[Object.keys(langs).length,"languages"],["62031 / 62032","FNE traffic / metadata port"],[E.filter(e=>e[2]==="net").length,"apps that peer to the FNE"]].map(f=>`<div><b>${f[0]}</b><span>${f[1]}</span></div>`).join('');
+
+// chips
+const chips=document.getElementById('chips');
+chips.innerHTML=Object.entries(ET).map(([k,v])=>`<button class="chip" data-t="${k}" aria-pressed="true" style="--c:var(${v[1]})"><i></i>${v[0]}</button>`).join('');
+
+// zones
+const Z=[[C[0],"Outside world"],[C[1],"Modems & adapters"],[C[2],"Host"],[C[3],"Network core"],[C[4],"Peers & tools"],[C[5],"Endpoints & docs"]];
+let g='';
+Z.forEach(z=>g+=`<text class="zl" x="${z[0]}" y="26" text-anchor="middle">${z[1]}</text>`);
+g+=`<line x1="40" x2="1160" y1="752" y2="752" stroke="var(--mute)" stroke-dasharray="2 5"/><text class="zl" x="40" y="744">Shared libraries</text>`;
+g+=`<g id="edges"></g><g id="nodes"></g><g id="dots"></g>`;
+svg.innerHTML=g;
+
+function side(a,b){
+  const dx=b.x-a.x;
+  if(a.y>740||b.y>740){ // lib links run down the gutter left of the node
+    const lib=a.y>740?a:b,n=a.y>740?b:a,gx=n.x-W/2-12-((n.y/7)%10),ly=lib.y-H/2;
+    const s=`M${n.x-W/2},${n.y} H${gx} V${ly-34} C${gx},${ly-10} ${lib.x},${ly-24} ${lib.x},${ly}`;
+    return s;
+  }
+  if(Math.abs(dx)<30){ // same column: bulge right
+    const x1=a.x+W/2,x2=b.x+W/2,o=40+Math.abs(b.y-a.y)*0.12;
+    return `M${x1},${a.y} C${x1+o},${a.y} ${x2+o},${b.y} ${x2},${b.y}`;
+  }
+  const dir=dx>0?1:-1;
+  let x1=a.x+dir*W/2,x2=b.x-dir*W/2,y1=a.y,y2=b.y;
+  const m=Math.max(40,Math.abs(x2-x1)*0.45);
+  return `M${x1},${y1} C${x1+dir*m},${y1} ${x2-dir*m},${y2} ${x2},${y2}`;
+}
+
+const eg=svg.querySelector('#edges'),ng=svg.querySelector('#nodes'),dg=svg.querySelector('#dots');
+eg.innerHTML=E.map((e,i)=>`<path class="edge ${e[2]}" data-i="${i}" d="${side(byId[e[0]],byId[e[1]])}" style="stroke:var(${ET[e[2]][1]})"/>`).join('');
+const sub={repo:"",bin:"in dvmhost repo",ext:"external",lib:"library",hub:"in dvmhost repo"};
+ng.innerHTML=Object.values(byId).map(n=>{
+  const h=n.k==="hub"?H+16:H,w=n.k==="hub"?W+10:W,s=sub[n.k];
+  return `<g class="node ${n.k}" data-id="${n.id}" tabindex="0" role="button" aria-label="${esc(n.label)}" transform="translate(${n.x},${n.y})"><rect x="${-w/2}" y="${-h/2}" width="${w}" height="${h}" rx="6"/><text text-anchor="middle" y="${s?-1:4.5}" font-weight="${n.k==="hub"||n.id==="dvmhost"?700:500}" font-size="${n.k==="hub"?16:n.label.length>19?10.5:13}">${esc(n.label)}</text>${s?`<text class="sub" text-anchor="middle" y="12">${s}</text>`:""}</g>`;
+}).join('');
+const edgeEls=[...eg.children],nodeEls=[...ng.children];
+
+function findE(a,b){const m=E.map((e,i)=>[e,i]).filter(([e])=>(e[0]===a&&e[1]===b)||(e[0]===b&&e[1]===a));return (m.find(([e])=>e[2]!=="code")||m[0]||[0,-1])[1]}
+function vis(e){return on.has(e[2])&&(mode==="all"||(mode==="run"?RUN.has(e[2]):e[2]==="code"))}
+function render(){
+  let hotE=new Set(),hotN=new Set();
+  if(scen){scen.ch.forEach(c=>{c.forEach(id=>hotN.add(id));for(let i=1;i<c.length;i++)hotE.add(findE(c[i-1],c[i]))})}
+  else if(sel){hotN.add(sel);E.forEach((e,i)=>{if(vis(e)&&(e[0]===sel||e[1]===sel)){hotE.add(i);hotN.add(e[0]);hotN.add(e[1])}})}
+  const focus=scen||sel;
+  edgeEls.forEach((el,i)=>{const e=E[i],v=scen?hotE.has(i):vis(e);el.style.display=v?"":"none";el.classList.toggle('dim',!!focus&&!hotE.has(i));el.classList.toggle('hot',hotE.has(i))});
+  nodeEls.forEach(el=>{const id=el.dataset.id;el.classList.toggle('dim',!!focus&&!hotN.has(id));el.classList.toggle('sel',id===sel)});
+}
+function panel(id){
+  const p=document.getElementById('panel');
+  if(!id){p.innerHTML=`<h2>Pick a block</h2><p class="k">Hover to preview, click to pin.</p><p>Start with <b>dvmfne</b> in yellow. Everything on the network goes through it. Then try <b>dvmhost</b>, the repo that builds most of the core programs.</p><h3>Reading the lines</h3><ul>${Object.entries(ET).map(([k,v])=>`<li style="--c:var(${v[1]})"><i></i>${v[0]}</li>`).join('')}</ul>`;return}
+  const n=byId[id],r=R[id]||(n.k==="bin"||n.k==="hub"?null:null);
+  const links=E.map((e,i)=>[e,i]).filter(([e])=>e[0]===id||e[1]===id);
+  const grp=(t)=>links.filter(([e])=>t?e[2]!=="code":e[2]==="code").map(([e])=>{const o=e[0]===id?e[1]:e[0];return `<li style="--c:var(${ET[e[2]][1]})"><i></i><button data-go="${o}">${esc(byId[o].label)}</button> <small>${esc(e[3])}</small></li>`}).join('');
+  const run=grp(1),code=grp(0);
+  const repo=r?id:(n.k==="bin"||n.k==="hub"?"dvmhost":null);
+  p.innerHTML=`<h2>${esc(n.label)}</h2><div class="k">${esc(n.role)}${n.k==="bin"||n.k==="hub"?" · program in the dvmhost repo":""}${n.k==="ext"?" · not a DVMProject repo":""}</div>
+  ${r?`<div class="meta"><span>${r[0]}</span><span>★ ${r[1]}</span><span>Pushed ${r[2]}</span></div>`:""}
+  <p>${esc(n.d)}</p>
+  ${run?`<h3>Talks to</h3><ul>${run}</ul>`:""}${code?`<h3>Code relationships</h3><ul>${code}</ul>`:""}
+  ${repo?`<a class="gh" href="https://github.com/DVMProject/${repo}">Open ${esc(repo)} on GitHub →</a>`:""}`;
+}
+function pick(id){stop();scen=null;setScenBtns();sel=sel===id?null:id;panel(sel);render()}
+
+// tooltip + events
+const tip=document.getElementById('tip');
+svg.addEventListener('pointermove',ev=>{
+  const t=ev.target.closest('.node,.edge');
+  if(!t){tip.style.opacity=0;return}
+  tip.textContent=t.classList.contains('node')?byId[t.dataset.id].label+" — "+byId[t.dataset.id].role:(()=>{const e=E[t.dataset.i];return byId[e[0]].label+" ↔ "+byId[e[1]].label+": "+e[3]})();
+  tip.style.left=Math.min(ev.clientX+14,innerWidth-300)+"px";tip.style.top=(ev.clientY+14)+"px";tip.style.opacity=1;
+});
+svg.addEventListener('pointerleave',()=>tip.style.opacity=0);
+svg.addEventListener('click',ev=>{const t=ev.target.closest('.node');if(t)pick(t.dataset.id);else if(sel||scen){sel=null;scen=null;stop();setScenBtns();panel(null);render()}});
+svg.addEventListener('keydown',ev=>{const t=ev.target.closest('.node');if(t&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();pick(t.dataset.id)}});
+document.getElementById('panel').addEventListener('click',ev=>{const b=ev.target.closest('[data-go]');if(b){sel=null;pick(b.dataset.go)}});
+document.getElementById('mode').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;mode=b.dataset.m;[...b.parentNode.children].forEach(x=>x.setAttribute('aria-pressed',x===b));if(scen){scen=null;stop();setScenBtns()}panel(sel);render()});
+chips.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const t=b.dataset.t;on.has(t)?on.delete(t):on.add(t);b.setAttribute('aria-pressed',on.has(t));render()});
+
+// scenarios
+const sg=document.getElementById('scens');
+sg.innerHTML=SC.map((s,i)=>`<button data-s="${i}" aria-pressed="false"><b>${esc(s.t)}</b><span>${esc(s.s)}</span></button>`).join('');
+function setScenBtns(){[...sg.children].forEach((b,i)=>b.setAttribute('aria-pressed',scen===SC[i]));if(!scen){document.getElementById('steps').innerHTML="";document.getElementById('stepnote').textContent=""}}
+function stop(){cancelAnimationFrame(anim);dg.innerHTML=""}
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+sg.addEventListener('click',ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  const s=SC[+b.dataset.s];stop();
+  if(scen===s){scen=null;setScenBtns();render();return}
+  scen=s;s.code=s.ch.some(c=>c.includes("STM32F4XX_Platform"));sel=null;setScenBtns();render();
+  const st=document.getElementById('steps'),nt=document.getElementById('stepnote');
+  st.innerHTML=s.ch[0].map((id,i)=>(i?`<li aria-hidden="true">→</li>`:"")+`<li class="n" data-k="${i}">${esc(byId[id].label)}</li>`).join('');
+  nt.innerHTML=s.n.map(x=>`<p style="margin:4px 0">${esc(x)}</p>`).join('');
+  panel(null);document.getElementById('panel').innerHTML=`<h2>${esc(s.t)}</h2><div class="k">Scenario</div>${s.n.map(x=>`<p>${esc(x)}</p>`).join('')}`;
+  // build path per chain
+  const chains=s.ch.map(c=>{const segs=[];for(let i=1;i<c.length;i++){const p=document.createElementNS(ns,'path');p.setAttribute('d',side(byId[c[i-1]],byId[c[i]]));p.rev=byId[c[i-1]].y>740;segs.push(p)}return segs});
+  const dots=chains.map(()=>{const d=document.createElementNS(ns,'circle');d.setAttribute('r',8);d.setAttribute('class','dot');dg.appendChild(d);return d});
+  if(RM){dots.forEach(d=>d.remove());return}
+  const seg=1100,t0=performance.now();
+  const lis=[...st.querySelectorAll('.n')];
+  function f(t){
+    let done=true;
+    chains.forEach((segs,ci)=>{
+      const total=segs.length*seg+700,el=((t-t0)%total),k=Math.min(Math.floor(el/seg),segs.length-1),u=Math.min(1,(el-k*seg)/seg);
+      const p=segs[k],L=p.getTotalLength(),e2=1-(1-u)**2,pt=p.getPointAtLength(L*(p.rev?1-e2:e2));
+      dots[ci].setAttribute('cx',pt.x);dots[ci].setAttribute('cy',pt.y);
+      if(ci===0)lis.forEach((li,i)=>li.classList.toggle('on',el<segs.length*seg?i<=k+ (u>0.95?1:0):true));
+    });
+    anim=requestAnimationFrame(f);
+  }
+  anim=requestAnimationFrame(f);
+});
+
+// table
+const LC={"C++":"#2f63a8","C#":"#7a3fa0",C:"#555","Python":"#0d7a5f","JavaScript":"#ffe600","TypeScript":"#7fb0f0","HTML":"#b8432a","TeX":"#b3557a"};
+const tot=Object.keys(R).length;
+document.getElementById('langs').innerHTML=Object.entries(langs).sort((a,b)=>b[1]-a[1]).map(([l,c])=>`<div title="${l}: ${c}" style="width:${c/tot*100}%;background:${LC[l]||"#999"}"></div>`).join('');
+document.getElementById('lk').innerHTML=Object.entries(langs).sort((a,b)=>b[1]-a[1]).map(([l,c])=>`<span><i style="background:${LC[l]||"#999"}"></i>${l} ${c}</span>`).join('');
+const rows=Object.keys(R).map(id=>({id,name:id,layer:byId[id].role,lang:R[id][0],stars:R[id][1],upd:R[id][2],d:byId[id].d}));
+let sk="stars",sd=-1;
+const tb=document.querySelector('#tbl tbody'),q=document.getElementById('q');
+function table(){
+  const f=q.value.trim().toLowerCase();
+  const rs=rows.filter(r=>!f||(r.name+" "+r.layer+" "+r.lang+" "+r.d).toLowerCase().includes(f)).sort((a,b)=>(a[sk]>b[sk]?1:a[sk]<b[sk]?-1:0)*sd);
+  tb.innerHTML=rs.map(r=>`<tr class="go" data-id="${r.id}" tabindex="0"><td><span class="rn">${esc(r.name)}</span></td><td>${esc(r.layer)}</td><td>${esc(r.lang)}</td><td class="num">${r.stars}</td><td class="num">${r.upd}</td><td>${esc(r.d)}</td></tr>`).join('');
+}
+document.querySelector('#tbl thead').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const k=b.dataset.s;sd=sk===k?-sd:(k==="stars"||k==="upd"?-1:1);sk=k;table()});
+q.addEventListener('input',table);
+tb.addEventListener('click',ev=>{const tr=ev.target.closest('tr');if(!tr)return;sel=null;pick(tr.dataset.id);document.querySelector('.mapbox').scrollIntoView({behavior:RM?"auto":"smooth",block:"start"})});
+tb.addEventListener('keydown',ev=>{if(ev.key==="Enter"){ev.target.closest('tr')?.click()}});
+addEventListener("claude:export",e=>e.detail.setRows("#tbl",rows.map(r=>({Repository:r.name,Role:r.layer,Language:r.lang,Stars:r.stars,"Last push":r.upd,"What it does":r.d,URL:"https://github.com/DVMProject/"+r.id}))));
+
+panel(null);render();table();
+}
+</script>
+</body>
+</html>

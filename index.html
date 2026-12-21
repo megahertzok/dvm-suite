@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DVM Suite — P25 / DMR management</title>
+<style>
+:root{--bg:#0a0f0d;--panel:#101715;--panel2:#162019;--edge:#223029;--ink:#ddeae4;--mute:#7e948b;--acc:#2fe6a0;--info:#58b6ff;--amber:#ffc14d;--pur:#b48cff;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:48px 24px 80px}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:8px}
+.logo{width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,var(--acc),#15a673);display:flex;align-items:center;justify-content:center;flex:none}
+.logo svg{width:26px;height:26px}
+h1{font-size:30px;margin:0;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:2px 0 0;font-size:14px}
+.lead{color:var(--ink);opacity:.9;max-width:720px;margin:26px 0 8px;font-size:16px}
+.note{background:var(--panel);border:1px solid var(--edge);border-left:3px solid var(--amber);border-radius:10px;padding:13px 16px;margin:22px 0;font-size:13.5px;color:var(--mute)}
+.note b{color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-top:28px}
+.card{display:block;text-decoration:none;color:inherit;background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:20px;transition:border-color .15s,transform .15s}
+.card:hover{border-color:var(--acc);transform:translateY(-2px)}
+.card .ic{width:40px;height:40px;border-radius:10px;background:var(--panel2);display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.card .ic svg{width:21px;height:21px;stroke:var(--acc)}
+.card h3{margin:0 0 6px;font-size:17px}
+.card p{margin:0;color:var(--mute);font-size:13.5px;line-height:1.5}
+.tag{display:inline-block;margin-top:12px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--acc);background:#2fe6a018;border:1px solid #2fe6a033;border-radius:20px;padding:3px 10px}
+.sec{margin-top:44px}
+.sec h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 14px;font-weight:600}
+.cfg{display:flex;flex-wrap:wrap;gap:8px}
+.cfg a{text-decoration:none;color:var(--ink);background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:7px 12px;font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cfg a:hover{border-color:var(--info)}
+footer{margin-top:56px;padding-top:22px;border-top:1px solid var(--edge);color:var(--mute);font-size:12.5px;line-height:1.7}
+footer a{color:var(--info)}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="brand">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#04150f" stroke-width="2.2"><path d="M12 2v6M5.6 5.6l4.2 4.2M18.4 5.6l-4.2 4.2M12 14a3 3 0 100-6 3 3 0 000 6zM12 14v8M8 22h8"/></svg></div>
+  <div><h1>DVM Suite</h1><p class="sub">Management &amp; design tools for a DVMProject P25 / DMR radio system</p></div>
+ </div>
+
+ <p class="lead">A web-based control plane and set of design references for a Digital Voice Modem (DVM) network — the open-source FNE core, dvmhost sites, Quantar/GTR stations, encryption, and trunking — built to sit close to how a Motorola P25 system behaves.</p>
+
+ <div class="note"><b>Prototype / simulation.</b> These pages run a live in-browser simulation with sample data. Data models are shaped to map onto the real dvmfne REST + RPC API, but nothing here is connected to a live FNE yet. Not affiliated with the DVMProject or Motorola Solutions.</div>
+
+ <div class="grid">
+  <a class="card" href="center.html">
+   <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></div>
+   <h3>DVM Center</h3>
+   <p>The unified console: ops overview, dispatch, subscriber map, sites, radios, talkgroups, recordings, alarms &amp; emergency, messaging, reports/CDR, KMF/OTAR keys, RBAC + passkeys, FNE/host config, P25 system parameters, zones, cluster &amp; updates.</p>
+   <span class="tag">Main app</span>
+  </a>
+  <a class="card" href="site.html">
+   <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 2v6M5.6 5.6l4.2 4.2M18.4 5.6l-4.2 4.2M9 20h6M12 14v6"/><circle cx="12" cy="11" r="3"/></svg></div>
+   <h3>dvmhost — site manager</h3>
+   <p>The on-box interface for a single RF site: local dvmhost status, channels, services, config and restart — scoped to that site's machine, not the whole network.</p>
+   <span class="tag">Per-site</span>
+  </a>
+  <a class="card" href="system-map.html">
+   <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3"/></svg></div>
+   <h3>DVMProject system map</h3>
+   <p>Interactive map of the ~26 DVMProject repositories and how they fit together — host, FNE, bridge, patch, console, vocoder, SDR, and the rest.</p>
+   <span class="tag">Reference</span>
+  </a>
+  <a class="card" href="connect.html">
+   <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M4 12h4M16 12h4M9 8h6v8H9z"/><path d="M6 12a2 2 0 100-4M18 12a2 2 0 110-4"/></svg></div>
+   <h3>How subscribers connect</h3>
+   <p>Diagrams of the ways stations reach the system — DVM modems, Quantar &amp; GTR 8000 over V.24 DFSI or IP, DIUs, and full-trunking site builds.</p>
+   <span class="tag">Reference</span>
+  </a>
+ </div>
+
+ <div class="sec">
+  <h2>Sample configuration data</h2>
+  <div class="cfg">
+   <a href="cfg/config.example.yml">config.example.yml</a>
+   <a href="cfg/fne-config.example.yml">fne-config.example.yml</a>
+   <a href="cfg/bridge-config.example.yml">bridge-config.example.yml</a>
+   <a href="cfg/patch-config.example.yml">patch-config.example.yml</a>
+   <a href="cfg/talkgroup_rules.example.yml">talkgroup_rules.example.yml</a>
+   <a href="cfg/adj_site_map.example.yml">adj_site_map.example.yml</a>
+   <a href="cfg/peer_list.example.dat">peer_list.example.dat</a>
+   <a href="cfg/rid_acl.example.dat">rid_acl.example.dat</a>
+  </div>
+ </div>
+
+ <footer>
+  Built as a prototype. Live demo data is embedded in each page.<br>
+  DVM / dvmhost / dvmfne are part of the open-source <a href="https://github.com/DVMProject">DVMProject</a>; the example configs under <code>cfg/</code> are the project's own samples, included here for reference. P25 and ASTRO 25 are terms of Motorola Solutions. This project is independent and unaffiliated.
+ </footer>
+</div>
+</body>
+</html>

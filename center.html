@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DVM Center — unified ops, dispatch, config &amp; keys</title>
+<meta name="claude:search" content="DVM Center: one web app to run a Digital Voice Modem (DVM / dvmfne) P25 and DMR trunked radio network. Merges live operations (network map, sites, radios, talkgroups, logs), a web-based dispatch console with PTT and patching, a configuration editor that creates and edits dvmhost and FNE configs including DMR/MotoTRBO and V.24 stations, a KMF key manager that generates, stores and deploys encryption keys over OTAR with hex and decimal key IDs, per-site dvmhost node management, and site-linking VPN options (routed, Tailscale, Cloudflare, WireGuard, OpenVPN). Dark operations-center UI; concept with simulated data.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;
+ --bg:#0b0e13;--panel:#141922;--panel2:#1b2230;--panel3:#232c3a;--edge:#28303d;--ink:#e9edf3;--mute:#8b96a6;
+ --acc:#2ee6a6;--accink:#04150f;--info:#5aa2ff;--warn:#ffb020;--bad:#ff5d6c;--pur:#c29bf0;--amber:#ffcf4d;
+ --p25:#2ee6a6;--dmr:#5aa2ff;--nxdn:#c29bf0;--fm:#ffb020;--enc:#c29bf0;
+ --code:#0b0e13;--codeink:#cfe8dd;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,h4{margin:0;font-weight:600;line-height:1.12}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+a{color:var(--info)}::selection{background:var(--acc);color:var(--accink)}
+.app{display:grid;grid-template-columns:auto 1fr;min-height:100vh}
+.side{width:224px;background:var(--panel);border-right:1px solid var(--edge);position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+.brand{padding:14px 15px 12px;border-bottom:1px solid var(--edge);display:flex;gap:10px;align-items:center}
+.logo{width:34px;height:34px;border-radius:9px;background:var(--acc);color:var(--accink);display:grid;place-items:center;font-weight:700;flex:none}
+.brand b{display:block;font-size:15px}.brand span{font-size:11px;color:var(--mute)}
+nav{padding:6px;display:flex;flex-direction:column;gap:1px;overflow:auto}
+.ngrp{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--mute);padding:11px 12px 4px;font-weight:700}
+nav button{display:flex;gap:10px;align-items:center;padding:8px 11px;border-radius:7px;color:var(--mute);font-weight:500;font-size:13px;text-align:left;width:100%;position:relative}
+nav button svg{width:16px;height:16px;flex:none}
+nav button:hover{background:var(--panel2);color:var(--ink)}
+nav button.on{background:var(--panel2);color:var(--ink)}
+nav button.on::before{content:"";position:absolute;left:0;width:3px;height:18px;background:var(--acc);border-radius:0 3px 3px 0}
+nav .badge{margin-left:auto;background:var(--panel2);border:1px solid var(--edge);border-radius:20px;font-size:10px;padding:1px 7px;font-family:"JetBrains Mono",monospace;color:var(--mute)}
+nav button.on .badge{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.main{min-width:0;display:flex;flex-direction:column}
+.top{display:flex;gap:12px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--edge);position:sticky;top:0;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(8px);z-index:8}
+.menub{display:none;width:36px;height:36px;border:1px solid var(--edge);border-radius:7px;place-items:center}
+.crumb b{font-size:17px;font-weight:600}.crumb span{color:var(--mute);font-size:13px}.crumb .sep{opacity:.5;margin:0 6px}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;padding:5px 11px;border-radius:20px;background:var(--panel);border:1px solid var(--edge)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 0 var(--acc);animation:pulse 2.2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 60%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.content{padding:20px;max-width:1340px;width:100%}
+.note{background:color-mix(in srgb,var(--warn) 11%,var(--panel));border:1px solid color-mix(in srgb,var(--warn) 36%,var(--edge));border-radius:9px;padding:9px 13px;font-size:12px;margin-bottom:16px;color:var(--ink)}
+.note b{color:var(--warn)}
+.note.info{background:color-mix(in srgb,var(--info) 10%,var(--panel));border-color:color-mix(in srgb,var(--info) 34%,var(--edge))}.note.info b{color:var(--info)}
+.note.enc{background:color-mix(in srgb,var(--enc) 10%,var(--panel));border-color:color-mix(in srgb,var(--enc) 34%,var(--edge))}.note.enc b{color:var(--enc)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:13px;margin-bottom:16px}
+.tile{background:var(--panel);border:1px solid var(--edge);border-radius:11px;padding:13px 15px}
+.tile .l{font-size:11px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.tile .b{font-size:27px;font-weight:700;margin-top:6px;line-height:1;font-variant-numeric:tabular-nums}
+.tile .b small{font-size:13px;color:var(--mute);font-weight:500}
+.tile .s{font-size:12px;color:var(--mute);margin-top:5px}.tile .s.up{color:var(--acc)}
+.grid2{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:1050px){.grid2{grid-template-columns:1.5fr 1fr}}
+.cols{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:1050px){.cols{grid-template-columns:minmax(0,400px) minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.card>h3{font-size:13.5px;padding:12px 15px;border-bottom:1px solid var(--edge);display:flex;align-items:center;gap:9px;justify-content:space-between}
+.card>h3 .r{font-size:11.5px;color:var(--mute);font-weight:500;display:flex;gap:8px;align-items:center}
+.cbody{padding:4px 0}.pad{padding:15px}
+.diagram{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:12px;margin-bottom:16px}
+.diagram svg,.mapwrap svg{display:block;width:100%;height:auto}svg text{font-family:"Hanken Grotesk",sans-serif}
+.mapwrap{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:8px;margin-bottom:16px}
+.gnode{cursor:pointer}.gnode circle.body{fill:var(--panel2);stroke:var(--acc);stroke-width:2}.gnode.warn circle.body{stroke:var(--warn)}.gnode.fne circle.body{fill:var(--acc)}
+.gnode text{fill:var(--ink);font-size:12px;font-weight:600}.gnode .sub{fill:var(--mute);font-size:10px}
+.gedge{stroke:var(--edge);stroke-width:2;fill:none}.gedge.hot{stroke:var(--acc);stroke-dasharray:6 6;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-12}}
+.glow{animation:glow 1.4s ease-in-out infinite}@keyframes glow{0%,100%{opacity:.25}50%{opacity:.85}}
+.feed{max-height:430px;overflow:auto}
+.call{display:grid;grid-template-columns:auto 1fr auto;gap:11px;align-items:center;padding:9px 15px;border-bottom:1px solid var(--edge)}
+.call:last-child{border:0}.call.new{animation:flash 1.2s}@keyframes flash{from{background:color-mix(in srgb,var(--acc) 16%,transparent)}to{background:transparent}}
+.mode{width:44px;text-align:center;font-size:10px;font-weight:700;padding:3px 0;border-radius:5px}
+.m-P25{background:color-mix(in srgb,var(--p25) 20%,transparent);color:var(--p25)}.m-DMR{background:color-mix(in srgb,var(--dmr) 20%,transparent);color:var(--dmr)}.m-NXDN{background:color-mix(in srgb,var(--nxdn) 20%,transparent);color:var(--nxdn)}.m-FM{background:color-mix(in srgb,var(--fm) 20%,transparent);color:var(--fm)}
+.call .w b{font-weight:600}.call .w span{color:var(--mute);font-size:12px}.call .rt{text-align:right;font-size:11px;color:var(--mute)}.call .rt b{display:block;color:var(--ink);font-size:12.5px}
+.rows{max-height:520px;overflow:auto}
+.rw{display:flex;align-items:center;gap:11px;padding:10px 15px;border-bottom:1px solid var(--edge)}.rw:last-child{border:0}.rw.click{cursor:pointer}.rw.click:hover{background:var(--panel2)}
+.st{width:9px;height:9px;border-radius:50%;flex:none}.st.ok{background:var(--acc)}.st.warn{background:var(--warn)}.st.err{background:var(--bad)}.st.idle{background:var(--mute)}.st.tx{background:var(--acc);animation:pulse 1.2s infinite}
+.rw .nm b{font-weight:600;display:block}.rw .nm span{font-size:11.5px;color:var(--mute)}
+.rw .mx{margin-left:auto;text-align:right;font-size:11.5px;color:var(--mute)}.rw .mx b{color:var(--ink);font-size:12.5px;font-variant-numeric:tabular-nums}
+.chip{display:inline-flex;align-items:center;gap:5px;background:var(--panel2);border:1px solid var(--edge);border-radius:6px;padding:2px 8px;font-size:11.5px;cursor:pointer;color:var(--ink)}
+.chip:hover{border-color:var(--acc);color:var(--acc)}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:5px;background:var(--panel2);border:1px solid var(--edge);color:var(--mute)}
+.tag.ok{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,var(--edge))}.tag.enc{color:var(--enc);border-color:color-mix(in srgb,var(--enc) 40%,var(--edge))}.tag.warn{color:var(--warn)}.tag.err{color:var(--bad)}.tag.info{color:var(--info)}
+.tbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:11px 15px;border-bottom:1px solid var(--edge)}
+.inp{background:var(--panel2);border:1px solid var(--edge);border-radius:7px;color:var(--ink);font:inherit;font-size:13px;padding:7px 11px;font-family:"JetBrains Mono",monospace}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:7px;overflow:hidden}.seg button{padding:6px 11px;font-size:12px;color:var(--mute)}.seg button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
+.btn{background:var(--acc);color:var(--accink);border-radius:8px;padding:8px 13px;font-weight:600;font-size:13px}
+.btn.ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--edge)}.btn.sm{padding:5px 10px;font-size:12px}.btn.del{background:none;color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 40%,var(--edge))}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:10.5px;letter-spacing:.03em;text-transform:uppercase;color:var(--mute);font-weight:600;padding:9px 12px;border-bottom:1px solid var(--edge);background:var(--panel2);white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid var(--edge);vertical-align:middle}tr:last-child td{border:0}td.mono{font-family:"JetBrains Mono",monospace}
+.scroll{overflow-x:auto}
+.fg{margin-bottom:11px}.fg label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--mute);margin-bottom:4px}
+.fg input,.fg select{width:100%;background:var(--panel2);border:1px solid var(--edge);border-radius:7px;color:var(--ink);font:inherit;font-size:13px;padding:8px 10px;font-family:"JetBrains Mono",monospace}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin-bottom:8px}.chk input{width:auto}
+.i{width:16px;height:16px;border-radius:50%;border:1.3px solid var(--mute);color:var(--mute);font-size:10px;font-weight:700;display:inline-grid;place-items:center;flex:none;font-style:italic;font-family:Georgia,serif;line-height:1;padding:0}.i:hover{border-color:var(--acc);color:var(--acc)}
+.out{background:var(--code);border:1px solid var(--edge);border-radius:12px;overflow:hidden;margin-bottom:15px}
+.out .oh{display:flex;align-items:center;gap:10px;padding:9px 13px;border-bottom:1px solid #222;background:#11151b}.out .oh b{font-size:12.5px;color:#7fb0f0;font-family:"JetBrains Mono",monospace}.out .oh .sp{flex:1}
+.copy{background:#1b222c;border:1px solid #2c3540;color:#cfe8dd;border-radius:6px;padding:5px 11px;font-size:11.5px;font-weight:600}.copy.ok{background:var(--acc);color:var(--accink)}
+pre{margin:0;padding:12px 14px;overflow:auto;max-height:520px;color:var(--codeink);font-family:"JetBrains Mono",monospace;font-size:12px;line-height:1.5;white-space:pre}
+pre .c{color:#6b7a88}pre .k{color:#7fb0f0}pre .v{color:#d6b36b}
+.item{background:var(--panel2);border:1px solid var(--edge);border-radius:9px;padding:12px;margin-bottom:10px}.item .ih{display:flex;align-items:center;gap:8px;margin-bottom:10px}.item .ih b{font-size:13.5px}.item .ih .sp{flex:1}
+.detgrid{display:grid;grid-template-columns:1fr;gap:16px}@media(min-width:900px){.detgrid{grid-template-columns:1fr 1fr}}
+.kv{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--edge);font-size:13px}.kv:last-child{border:0}.kv .k{color:var(--mute)}
+.tl{position:relative;padding-left:18px}.tl::before{content:"";position:absolute;left:4px;top:4px;bottom:4px;width:2px;background:var(--edge)}
+.tlitem{position:relative;padding:7px 0 7px 4px;font-size:12.5px}.tlitem::before{content:"";position:absolute;left:-18px;top:11px;width:9px;height:9px;border-radius:50%;background:var(--acc);border:2px solid var(--panel)}.tlitem .t{color:var(--mute);font-family:"JetBrains Mono",monospace;font-size:11px}
+.log{font-family:"JetBrains Mono",monospace;font-size:12px;max-height:600px;overflow:auto}.logrow{display:flex;gap:11px;padding:7px 15px;border-bottom:1px solid var(--edge)}.logrow .lv{width:42px;font-weight:600;text-transform:uppercase;flex:none}.lv.info{color:var(--mute)}.lv.warn{color:var(--warn)}.lv.err{color:var(--bad)}.lv.enc{color:var(--enc)}
+/* dispatch */
+.dispgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:13px}
+.tgmod{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.tgmod.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.tgmod.rx{border-color:var(--acc)}
+.tgmod .mh{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--edge);background:var(--panel2)}
+.tgmod .mh b{font-size:13.5px}.tgmod .mh .sp{flex:1}
+.tgmod .act{padding:9px 12px;min-height:46px;font-size:12.5px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--edge)}
+.tgmod .act .who b{color:var(--acc)}.tgmod .act.idle{color:var(--mute)}
+.tgmod .ctl{display:flex;gap:7px;padding:10px 12px;align-items:center}
+.ptt{flex:1;background:var(--panel3);border:1px solid var(--edge);border-radius:8px;padding:10px;font-weight:700;font-size:12.5px;color:var(--ink);text-align:center}
+.ptt.on{background:var(--bad);color:#fff;border-color:var(--bad)}
+.minib{width:34px;height:34px;border:1px solid var(--edge);border-radius:7px;display:grid;place-items:center;font-size:11px;color:var(--mute);flex:none}
+.minib.on{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.selbtn{width:30px;height:24px;border:1px solid var(--edge);border-radius:5px;font-size:10px;color:var(--mute)}.selbtn.on{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.dtop{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:12px 15px;margin-bottom:16px}
+.dtop .mptt{background:var(--panel3);border:1px solid var(--edge);border-radius:9px;padding:11px 20px;font-weight:700}.dtop .mptt.on{background:var(--bad);color:#fff;border-color:var(--bad)}
+/* kmf */
+.keyvault td.mono{font-size:12px}
+.vis{display:flex;align-items:center;gap:7px}.vis .hx{color:var(--enc)}.vis .dc{color:var(--mute)}
+.prog{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin-top:7px}.prog i{display:block;height:100%;background:var(--acc);border-radius:4px;transition:width .4s}.prog i.run{background:var(--info)}
+.job{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:12px 15px;border-bottom:1px solid var(--edge)}.job:last-child{border:0}
+/* nodes */
+.nodegrid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:760px){.nodegrid{grid-template-columns:1fr 1fr}}
+.nodecard{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+.nodecard .nh{display:flex;align-items:center;gap:10px;padding:13px 15px;border-bottom:1px solid var(--edge)}
+.nodecard .nh .ic{width:34px;height:34px;border-radius:8px;background:var(--panel2);display:grid;place-items:center;color:var(--acc)}
+.meter{padding:5px 15px}.meter .mt{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px}.meter .mt span{color:var(--mute)}
+.bar{height:6px;border-radius:4px;background:var(--panel2);overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}.bar i.warn{background:var(--warn)}.bar i.bad{background:var(--bad)}
+.svcs{display:flex;flex-wrap:wrap;gap:6px;padding:11px 15px;border-top:1px solid var(--edge)}.svcs .s{font-size:11px;font-weight:600;padding:3px 8px;border-radius:6px;background:var(--panel2);border:1px solid var(--edge);display:flex;gap:6px;align-items:center}
+.svcs .s .d{width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.nodeact{display:flex;gap:7px;padding:11px 15px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;z-index:40;border:1px solid var(--edge)}.toast.on{opacity:1}
+.pop{position:fixed;z-index:50;max-width:300px;background:var(--ink);color:var(--ink);border:1px solid var(--acc);border-radius:9px;padding:11px 13px;font-size:12.5px;line-height:1.5;box-shadow:0 10px 40px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .12s}.pop.on{opacity:1}.pop b{color:var(--acc)}.pop .mono{color:#9fe0c4}
+.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:15}.backdrop.on{display:block}
+@media(max-width:820px){.side{position:fixed;z-index:20;transform:translateX(-100%);transition:transform .2s}.side.open{transform:none}.app{grid-template-columns:1fr}.menub{display:grid}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.mapbox{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.mapbox svg{display:block;width:100%;height:auto;background:#0e141b}
+.mk{cursor:pointer}.mk:hover circle{stroke:var(--acc)}
+.wave{display:flex;align-items:flex-end;gap:2px;height:28px}.wave i{width:4px;border-radius:1px}
+.pbar{background:var(--panel2);border:1px solid var(--acc);border-radius:10px;padding:11px 14px;display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.pbar .scrub{min-width:120px;height:6px;background:var(--panel3);border-radius:4px;overflow:hidden}.pbar .scrub i{display:block;height:100%;background:var(--acc)}
+.rolepill{font-size:11px;font-weight:600;padding:2px 8px;border-radius:5px}
+.role-super{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.role-site{background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc)}
+.role-dispatch{background:color-mix(in srgb,var(--info) 18%,transparent);color:var(--info)}
+.role-readonly{background:var(--panel3);color:var(--mute)}
+.recall{display:flex;flex-wrap:wrap;gap:0;padding:10px 15px}
+.svc{display:flex;align-items:center;gap:11px;padding:10px 15px;border-bottom:1px solid var(--edge)}.svc:last-child{border:0}
+.svc .nm b{font-weight:600;display:block}.svc .nm span{font-size:11.5px;color:var(--mute)}
+.svc .ac{margin-left:auto;display:flex;gap:6px;flex:none}
+.st.stop{background:var(--mute)}
+.embar{background:var(--bad);color:#fff;padding:10px 20px;font-weight:700;font-size:13px;display:flex;align-items:center;gap:12px;cursor:pointer;animation:epulse 1.3s infinite}
+@keyframes epulse{0%,100%{background:var(--bad)}50%{background:#d8384a}}
+.embar .x{margin-left:auto;background:rgba(255,255,255,.2);border-radius:5px;padding:3px 9px;font-size:12px}
+.chartbox{padding:14px 15px}
+.cbar{display:flex;align-items:flex-end;gap:6px;height:150px;padding-top:10px}
+.cbar .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;min-width:0}
+.cbar .col i{width:70%;max-width:34px;background:var(--acc);border-radius:3px 3px 0 0;transition:height .4s}
+.cbar .col span{font-size:10px;color:var(--mute);white-space:nowrap}
+.cbar .col b{font-size:10px;color:var(--ink);font-variant-numeric:tabular-nums}
+.hbars{padding:4px 0}
+.hbar{display:grid;grid-template-columns:120px 1fr auto;gap:10px;align-items:center;padding:7px 15px;font-size:12.5px}
+.hbar .tr{height:9px;background:var(--panel2);border-radius:4px;overflow:hidden}.hbar .tr i{display:block;height:100%;background:var(--acc);border-radius:4px}
+.sevdot{width:9px;height:9px;border-radius:50%;flex:none}.sev-err{background:var(--bad)}.sev-warn{background:var(--warn)}.sev-info{background:var(--mute)}
+.statusbtn{border:1px solid var(--edge);background:var(--panel2);border-radius:7px;padding:7px 11px;font-size:12.5px;color:var(--ink)}
+.statusbtn:hover{border-color:var(--acc)}
+.uc{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.uc button{border:1px solid var(--edge);background:var(--panel2);border-radius:8px;padding:9px;font-size:12.5px;color:var(--ink);text-align:left}
+.uc button:hover{border-color:var(--acc)}
+.uc button.danger:hover{border-color:var(--bad);color:var(--bad)}
+.ctbtn{border:1px solid var(--edge);background:var(--panel2);border-radius:8px;padding:9px 13px;font-size:12.5px;color:var(--ink)}.ctbtn:hover{border-color:var(--acc)}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="side">
+    <div class="brand"><div class="logo">⬡</div><div><b>DVM Center</b><span>ops · dispatch · config · keys</span></div></div>
+    <nav id="nav"></nav>
+  </aside>
+  <div class="backdrop" id="bd"></div>
+  <div class="main">
+    <div class="top">
+      <button class="menub" id="menub" aria-label="Menu"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <div class="crumb" id="crumb"></div><div style="flex:1"></div>
+      <span class="pill"><span class="dot"></span>FNE online</span><span class="pill" id="clock">—</span>
+    </div>
+    <div id="embar"></div>
+    <div class="content" id="content"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div><div class="pop" id="pop"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const rnd=a=>a[Math.random()*a.length|0];
+const now=()=>new Date(),hms=d=>d.toLocaleTimeString('en-US',{hour12:false});
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1500);}
+
+// ===== HELP (info bugs) =====
+const HELP={
+ 'algo':"Encryption algorithm (ALGID):\n• AES-256 — FIPS, 256-bit, the modern standard (ALGID 0x84).\n• DES-OFB — legacy 56-bit (ALGID 0x81), weak, avoid for anything real.\n• ADP/RC4 — Motorola's 40-bit 'Advanced Digital Privacy' (ALGID 0xAA); light obfuscation, not strong.",
+ 'type':"Key purpose:\n• TEK — Traffic Encryption Key: actually encrypts voice/data.\n• KEK — Key Encryption Key: wraps other keys for transport.\n• UKEK — Unique KEK: per-radio KEK used to deliver TEKs via OTAR.\n• LLA — Link Layer Authentication key: authenticates a radio to the trunked system.",
+ 'kid':"Key ID (KID) — the 16-bit number sent over the air to say WHICH key a transmission used. Motorola tools show it in HEX (e.g. 0x0101). We show hex and decimal side by side so you can cross-reference.",
+ 'ckr':"CKR — Common Key Reference. The slot number a KVL/KFD uses to point at a key locally. Motorola's quirk: the CKR is shown in DECIMAL even though the Key ID beside it is hex. Keep them straight or you'll load the wrong key.",
+ 'sln':"SLN — Storage Location Number. The KMF/OTAR addressing for a key container slot (0x0000–0xFFFF). Maps to the CKR a radio uses. Shown in hex here.",
+ 'strap':"Talkgroup encryption strapping: 0 = selectable (radio chooses), 1 = strapped (always encrypted — clear is blocked), 2 = clear (encryption not allowed).",
+ 'otar':"OTAR — Over-The-Air-Rekeying. The KMF pushes new keys to radios over the trunked control channel (KMM messages) so you never touch them physically. A radio must already hold a UKEK and be in coverage.",
+ 'host.type':"What this channel is:\n• Hotspot/modem (air) — DVM modem on a radio; does P25, DMR or NXDN baseband.\n• Quantar / GTR (V.24 DFSI) — a Motorola P25 station over V.24; P25 only.\n• DMR repeater (air) — a DMR repeater/modem; conventional or Tier III trunking.\n• MotoTRBO / XPR — see the DMR note; native IPSC is proprietary, so it's RF or a bridge.\n• DIU (DFSI/UDP) — P25 DFSI over IP.\n• Control / Voice channel — P25 (or DMR Tier III) trunking.",
+ 'host.link':"How a station reaches dvmhost. DVM-V24 (USB) with dvmhost on-site is simplest. DFSI/UDP endpoints are CLI flags (--remote -a -p -P), not YAML. CTP/Cisco carry raw V.24 but still need a DVM-V24 to terminate — last resort.",
+ 'host.fneAddr':"The FNE address this host peers to (network.address). Routed IP — the host can be on ANY network that reaches the FNE's ports; it need not share the FNE's subnet.",
+ 'vpn':"How remote SITES reach the core. Edge+core on one VPC usually need no tunnel between them. The tunnel is for site↔core. Cloudflare is great for the web console/REST (TCP/HTTPS) but can't carry arbitrary UDP — pair it with Tailscale or WireGuard for the UDP peer traffic.",
+ 'xpr':"MotoTRBO repeaters (XPR) link over IP Site Connect / Capacity Plus, which are Motorola-proprietary — dvmhost can't speak them. So an XPR joins DVM either over RF (a DVM modem on the channel) or via an external IPSC↔DMR bridge feeding the FNE. There is no native 'plug the XPR's Ethernet into dvmhost'.",
+ 'node':"Each site runs its own dvmhost process(es) on a small PC. This panel manages those machines — status, services, config push, restart — not just the central FNE.",
+ 'retention':"Hosts ship logs and stats to the FNE, which is the system of record. Set how long to keep them, a size cap, and the rotate interval. Compression gzips rotated files; syslog forward sends a copy to an external collector (Graylog, Loki, etc).",
+ 'rec':"Call audio is captured centrally and replayable here and in the dispatch console. Encrypted calls are skipped unless you opt in to storing ciphertext (which is useless without the key). Retention trims by age and total size.",
+ 'passkey':"Passkeys (WebAuthn/FIDO2) replace passwords with a device-bound key unlocked by Touch ID, Face ID, Windows Hello or a security key. Phishing-resistant and nothing shared to steal. A pending user activates by registering their first passkey.",
+ 'role':"Role sets what someone can do. Super admin: everything. Site admin: only their scoped site(s). Dispatcher: console, map, recordings. Read-only: view, no changes.",
+ 'scope':"Which site(s) a user can see and manage. A site admin scoped to Norman cannot view or change OKC or Tulsa — not their config, keys, machines or logs.",
+ 'update':"Fetches commits from the DVMProject repos. Pick which repos and which nodes, push, and each node does git pull + build and restarts services one at a time. One dvmhost build updates dvmfne, dvmbridge, dvmpatch and the channels together; C# apps come from their own repos.",
+ 'cluster':"Your cloud nodes (one, or core+edge on the same VPC) and which DVM modules run on each. Services that only talk IP coexist with dvmfne on the core; anything touching RF or an SDR needs hardware and runs at a site. Add/remove and start/stop modules per node.",
+ 'sdm':"Short Data Messaging — P25 text and status updates carried on the control channel (not voice). A dispatcher can push a text to a unit or talkgroup; radios send back canned status ('En route', 'On scene') that lands in the inbox. No separate data channel needed for short messages.",
+ 'cdr':"Call Detail Records — every call the FNE switched: who, which talkgroup, start/stop, duration, encrypted or not, which site. The basis for airtime/loading reports and for billing or audit. Exportable as CSV.",
+ 'sys25':"P25 trunking policy the FNE enforces: how long channels hang after unkey, how often the control channel beacons, how long registrations and affiliations live, call-duration caps, preemption, busy-call queuing and failsoft behavior. These make a scanner-full of radios behave like one coordinated system.",
+ 'hang':"Hang time — seconds the voice channel stays assigned to a talkgroup after the last unkey, so a quick back-and-forth doesn't re-grant a channel each time. Too long wastes channels; too short chops conversations.",
+ 'preempt':"Preemption — whether a higher-priority call can seize a busy voice channel. Off: never. Emergency only: an emergency call bumps a routine one. Ruthless: any higher-priority call bumps a lower one. Mirrors Motorola 'ruthless preemption'.",
+ 'failsoft':"Failsoft — if a site loses its link to the FNE it drops to SITE TRUNKING (local calls only). If the control channel itself fails, radios revert to a fixed FAILSOFT talkgroup in conventional repeat so people can still talk. The last line of defense.",
+ 'zones':"A zone is one FNE core and its sites. Multiple zones peer together so a radio roams the whole wide-area network and wide-area group calls reach every zone. Equivalent to an ASTRO 25 zone; adjacency is handled via adj_site_map and FNE replication.",
+ 'uc':"Unit control — commands sent over the air to a specific radio: radio check (is it on?), call alert (page), inhibit/stun (disable a lost/stolen radio), revive, remote monitor (open its mic), dynamic regroup (force it to a talkgroup), request status, OTAR rekey, and zeroize (wipe its keys). Standard P25 unit management.",};
+function info(k){return HELP[k]?`<button class="i" data-help="${k}" aria-label="info" tabindex="0">i</button>`:'';}
+
+// ===== STATE =====
+const DEF={cfg:{
+ sys:{name:'OKC-METRO',callsign:'N0CALL',wacn:'BB800',sysId:'001',rfssId:'1',siteId:'1',nac:'293'},
+ fne:{peerId:'9000100',port:'62031',password:'CHANGE-ME',encrypted:false,workers:'16',rest:true},
+ hosts:[
+  {id:1,name:'Edmond-P25',type:'air',peerId:'310201',pw:'peerpass',link:'local',p25:true,dmr:false,channelId:'2',channelNo:'1'},
+  {id:2,name:'Edmond-DMR',type:'dmr',peerId:'310202',pw:'peerpass',link:'local',dmr:true,channelId:'3',channelNo:'1'},
+  {id:3,name:'Quantar-Tower7',type:'quantar',peerId:'310277',pw:'peerpass',link:'local',p25:true,channelId:'2',channelNo:'1'},
+ ],
+ vpn:{mode:'tailscale'},infra:{nodes:'2',region:'ewr'},
+}};
+let C;
+function load(){try{const r=localStorage.getItem('dvmcenter');C=r?JSON.parse(r):structuredClone(DEF.cfg);}catch(e){C=structuredClone(DEF.cfg);}for(const k in DEF.cfg)if(!(k in C))C[k]=structuredClone(DEF.cfg[k]);}
+let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('dvmcenter',JSON.stringify(C));}catch(e){}},250);}
+load();
+
+// Live domain (sim) + shared tgs/keys
+const D={
+ tgs:[{id:1,name:'Metro Dispatch',mode:'P25',enc:false},{id:3,name:'Countywide',mode:'P25',enc:true},{id:7,name:'Secure Ops',mode:'P25',enc:true},{id:11,name:'Tac 1',mode:'DMR',enc:false},{id:50,name:'Fire / EMS',mode:'P25',enc:false},{id:2401,name:'DMR Ops',mode:'DMR',enc:false}],
+ keys:[
+  {slot:1,alias:'Countywide TEK',algo:'AES-256',kid:0x0101,ckr:257,sln:'0101',type:'TEK',tgs:[3],created:'2026-12-01'},
+  {slot:2,alias:'Secure Ops TEK',algo:'AES-256',kid:0x0102,ckr:258,sln:'0102',type:'TEK',tgs:[7],created:'2026-12-01'},
+  {slot:4,alias:'Fleet UKEK',algo:'AES-256',kid:0x02B0,ckr:688,sln:'02B0',type:'UKEK',tgs:[],created:'2026-11-18'},
+  {slot:5,alias:'System LLA',algo:'AES-256',kid:0x02FF,ckr:767,sln:'02FF',type:'LLA',tgs:[],created:'2026-11-18'},
+ ],
+ sites:[
+  {id:'okc',name:'OKC-Metro',peer:'310210',status:'ok',ch:[{id:'okc-cc',no:'CC',type:'cc',st:'ok'},{id:'okc-v1',no:'VC1',type:'vc',st:'ok'},{id:'okc-v2',no:'VC2',type:'vc',st:'ok'}]},
+  {id:'nrm',name:'Norman',peer:'310220',status:'ok',ch:[{id:'nrm-cc',no:'CC',type:'cc',st:'ok'},{id:'nrm-v1',no:'VC1',type:'vc',st:'ok'}]},
+  {id:'tul',name:'Tulsa',peer:'310230',status:'warn',ch:[{id:'tul-cc',no:'CC',type:'cc',st:'ok'},{id:'tul-v1',no:'VC1',type:'vc',st:'warn'}]},
+ ],
+ radios:[['3101001','K5ABC','okc'],['3101044','W5XYZ','okc'],['3101300','W5EMS','okc'],['3102210','N0CALL','nrm'],['3104400','AA5OPS','okc'],['3103010','KT5TUL','tul']].map((r,i)=>({rid:r[0],alias:r[1],home:r[2],site:r[2],tg:1,en:true,rekey:true,last:now(),lat:35.468+((i%3)-1)*0.05+Math.random()*0.02,lng:-97.516+(Math.floor(i/3)-0.5)*0.07+Math.random()*0.02,hdg:Math.random()*360|0,spd:Math.random()*45|0})),
+ nodes:[
+  {id:'core',name:'fne-core',role:'FNE core',host:'vultr ORD · 2vCPU/4GB',svcs:['dvmfne','nginx','console'],cpu:28,mem:54,st:'ok',ver:'R06A'},
+  {id:'okc',name:'okc-dvmhost',role:'OKC site',host:'NUC · on-site',svcs:['dvmhost@cc','dvmhost@v1','dvmhost@v2'],cpu:41,mem:38,st:'ok',ver:'R06A'},
+  {id:'nrm',name:'nrm-dvmhost',role:'Norman site',host:'Pi 5 · on-site',svcs:['dvmhost@cc','dvmhost@v1'],cpu:33,mem:44,st:'ok',ver:'R06A'},
+  {id:'tul',name:'tul-dvmhost',role:'Tulsa site',host:'NUC · on-site',svcs:['dvmhost@cc','dvmhost@v1'],cpu:72,mem:61,st:'warn',ver:'R05C'},
+ ],
+ active:[],calls:[],logs:[],otar:[{id:1,name:'Rotate Countywide TEK',targets:6,done:6,state:'done',when:'08:12'}],
+ disp:{sel:new Set([1,3]),ptt:null,mute:new Set()},
+ recordings:[],
+ player:{id:null,t:0,playing:false},
+ users:[
+  {id:1,name:'Braden',email:'braden@okc.example',role:'super',scope:'all',pk:2,last:'today 07:55',st:'active'},
+  {id:2,name:'J. Carter',email:'jc@norman.example',role:'site',scope:'nrm',pk:1,last:'yesterday 21:10',st:'active'},
+  {id:3,name:'T. Rhodes',email:'tr@tulsa.example',role:'site',scope:'tul',pk:0,last:'—',st:'pending'},
+  {id:4,name:'Dispatch-1',email:'disp1@okc.example',role:'dispatch',scope:'all',pk:1,last:'today 08:02',st:'active'},
+  {id:5,name:'Auditor',email:'audit@okc.example',role:'readonly',scope:'all',pk:1,last:'Dec 14',st:'active'},
+ ],
+ commits:[
+  {hash:'a4f19c2',author:'bryanb',msg:'P25: fix TDU grant race on dedicated control channel',date:'2026-12-19',files:7},
+  {hash:'71b0e2d',author:'bryanb',msg:'DMR: Tier III OACSU availability-check timer tuning',date:'2026-12-18',files:3},
+  {hash:'3e881af',author:'K4YG',msg:'dvmfne: log rotation + per-peer stats REST endpoint',date:'2026-12-17',files:12},
+  {hash:'9d2277c',author:'bryanb',msg:'modem: V.24 UDP FSC heartbeat backoff',date:'2026-12-15',files:4},
+  {hash:'cc9340e',author:'N0CALL',msg:'build: bump submodules; add strip targets',date:'2026-12-12',files:2},
+ ],
+ retention:{logDays:30,logSizeMB:2048,rotate:'daily',compress:true,syslog:false,recDays:14,recSizeGB:50,recEnc:false,recScope:'all'},
+ deploy:{core:['dvmfne','dvmbridge','dvmpatch','dvmloc','kfdekc','console','pydvm','restproxy','sysview','tged','peered','dvmcmd'],edge:['trunkrec','dvmusrp']},
+ svcstate:{},
+ repos:[
+  {id:'dvmhost',builds:'dvmfne · dvmhost · dvmbridge · dvmpatch · dvmcmd · sysview/tged/peered/dvmmon',installed:'R06A',latest:'R06B'},
+  {id:'fnecore',builds:'peer-protocol lib → dvmconsole · dvmloc · kfdekc',installed:'1.4.2',latest:'1.4.2'},
+  {id:'dvmvocoder',builds:'libvocoder (IMBE)',installed:'1.1.0',latest:'1.1.0'},
+  {id:'dvmloc',builds:'dvmloc',installed:'0.9.3',latest:'0.9.4'},
+  {id:'kfdekc',builds:'kfdekc',installed:'0.8.0',latest:'0.8.0'},
+  {id:'pydvm',builds:'pydvm · dvmprov',installed:'0.6.1',latest:'0.6.1'},
+  {id:'dvm-center',builds:'this web console',installed:'1.0',latest:'1.0'},
+ ],
+ emergencies:[],
+ alarms:[
+  {id:1,sev:'warn',src:'Tulsa',msg:'VC1 high BER (2.8%) — check link',t:new Date(Date.now()-5400e3),ack:false},
+  {id:2,sev:'info',src:'FNE',msg:'peer 000050 (TULSA zone) latency 48 ms',t:new Date(Date.now()-9e6),ack:true},
+ ],
+ messages:[
+  {id:1,dir:'in',rid:'3101300',alias:'W5EMS',kind:'status',body:'On scene',t:new Date(Date.now()-600e3)},
+  {id:2,dir:'in',rid:'3101044',alias:'W5XYZ',kind:'status',body:'En route',t:new Date(Date.now()-900e3)},
+ ],
+ statusList:['Available','En route','On scene','Busy','Out of service','Returning','Meal','Emergency'],
+ sys25:{hangTime:3.0,ccBcst:2.5,regTTL:60,affTTL:30,maxCall:180,preempt:'emergency',busyQueue:true,queueDepth:20,failsoftTG:1,interconnect:false,siteTrunking:true,lateEntry:true},
+ zones:[
+  {id:'z1',name:'OKC Zone (this FNE)',peer:'9000100',sites:3,state:'wide',self:true},
+  {id:'z2',name:'Tulsa Zone',peer:'9000200',sites:2,state:'wide',self:false},
+ ],
+};
+const CT={group:['Group','var(--acc)'],private:['Private','var(--info)'],emerg:['EMERGENCY','var(--bad)'],announce:['Announce','var(--amber)'],intercon:['Interconnect','var(--pur)']};
+const COMP=[
+ {id:'dvmfne',repo:'dvmhost',kind:'service',role:'FNE network core / switch',where:'core',coexist:'is the core',note:'One per zone.'},
+ {id:'dvmbridge',repo:'dvmhost',kind:'service',role:'Analog / PCM audio bridge (vocoder)',where:'core,edge',coexist:'yes',note:'Vocoder is CPU-heavy — move to edge if the core is loaded.'},
+ {id:'dvmpatch',repo:'dvmhost',kind:'service',role:'Talkgroup patch',where:'core,edge',coexist:'yes',note:'Lightweight peer.'},
+ {id:'dvmloc',repo:'dvmloc',kind:'service',role:'Location ingest → GeoJSON / TAK',where:'core,edge',coexist:'yes'},
+ {id:'kfdekc',repo:'kfdekc',kind:'app',role:'Key container / OTAR mgmt',where:'core',coexist:'yes',note:'Uses the metadata port.'},
+ {id:'console',repo:'dvm-center',kind:'app',role:'This web console (ops/dispatch)',where:'core',coexist:'yes'},
+ {id:'pydvm',repo:'pydvm',kind:'app',role:'REST automation / provisioning',where:'core',coexist:'yes',note:'Behind the TLS proxy.'},
+ {id:'restproxy',repo:'nginx',kind:'infra',role:'TLS proxy + auth',where:'core',coexist:'yes'},
+ {id:'sysview',repo:'dvmhost',kind:'tool',role:'FNE TUI monitor',where:'core',coexist:'yes'},
+ {id:'tged',repo:'dvmhost',kind:'tool',role:'talkgroup_rules editor',where:'core',coexist:'yes'},
+ {id:'peered',repo:'dvmhost',kind:'tool',role:'peer_list editor',where:'core',coexist:'yes'},
+ {id:'dvmcmd',repo:'dvmhost',kind:'tool',role:'REST CLI control',where:'core,edge,site',coexist:'yes'},
+ {id:'trunkrec',repo:'dvmtrstream',kind:'service',role:'trunk-recorder + stream plugins',where:'edge',coexist:'no — needs SDR',note:'SDR + heavy CPU.'},
+ {id:'dvmusrp',repo:'dvmusrp',kind:'service',role:'USRP / AllStar audio bridge',where:'core,edge',coexist:'yes'},
+ {id:'dvmhost',repo:'dvmhost',kind:'service',role:'Channel (modem → RF)',where:'site',coexist:'no — needs RF',note:'Lives at a site; managed under Site machines.'},
+];
+const compById=id=>COMP.find(c=>c.id===id);
+const kindTag={service:'info',app:'ok',tool:'',infra:'',lib:''};
+['FNE core R06A online','peer 310210 registered','EKC loaded: 4 keys','adj_site_map: 3 sites'].forEach(m=>D.logs.unshift({lv:'info',msg:m,t:now()}));
+const tgById=id=>D.tgs.find(t=>t.id==id),siteById=id=>D.sites.find(s=>s.id===id),radioById=r=>D.radios.find(x=>x.rid===r);
+function log(lv,msg,src){D.logs.unshift({lv,msg,t:now(),src:src||'FNE'});if(D.logs.length>600)D.logs.pop();}
+const nodeVer=id=>(D.nodes.find(n=>n.id===id)||{}).ver||'R06A';
+
+// ===== SIM =====
+function freeVc(s){return s.ch.find(c=>c.type==='vc'&&c.st==='ok'&&!c.call);}
+function startCall(forceCt){const r=rnd(D.radios.filter(x=>x.en));const s=siteById(r.site);const t=tgById(r.tg);const vc=freeVc(s);if(!vc||!t)return;vc.call=1;const dur=2+Math.random()*6;
+ let ct=forceCt||'group';if(!forceCt){const roll=Math.random();if(roll<0.03)ct='emerg';else if(roll<0.1)ct='private';else if(roll<0.14)ct='announce';}
+ const c={rid:r.rid,alias:r.alias,tgid:t.id,tg:t.name,mode:t.mode,site:s.id,siteName:s.name,vc:vc.id,enc:t.enc,start:now(),dur,ongoing:true,ct};D.active.push(c);D.calls.unshift(c);if(D.calls.length>160)D.calls.pop();
+ log(ct==='emerg'?'err':(t.enc?'enc':'info'),`${CT[ct][0]} call TG ${t.id} (${t.name}) src ${r.rid} @ ${s.name}/${vc.no}${t.enc?' [ENC]':''}`,s.name);
+ if(ct==='emerg'&&!D.emergencies.some(e=>e.rid===r.rid)){D.emergencies.unshift({id:Date.now(),rid:r.rid,alias:r.alias,tgid:t.id,tg:t.name,site:s.id,siteName:s.name,t:now(),ack:false});log('err',`*** EMERGENCY *** RID ${r.rid} (${r.alias}) on ${t.name} @ ${s.name}`,s.name);}}
+function endCall(c){c.ongoing=false;c.end=now();const s=siteById(c.site);const vc=s.ch.find(x=>x.id===c.vc);if(vc)vc.call=0;D.active=D.active.filter(x=>x!==c);
+ const dur=((c.end-c.start)/1000);if(dur>0.8&&(!c.enc||D.retention.recEnc)){D.recordings.unshift({id:Date.now()+Math.random(),time:c.start,tgid:c.tgid,tg:c.tg,mode:c.mode,rid:c.rid,alias:c.alias,site:c.site,siteName:c.siteName,dur:+dur.toFixed(1),enc:c.enc});if(D.recordings.length>120)D.recordings.pop();}}
+let simT;function tick(){D.active.slice().forEach(c=>{if((now()-c.start)/1000>=c.dur)endCall(c);});if(D.active.length<4&&Math.random()<0.8)startCall();if(Math.random()<0.25){const r=rnd(D.radios);const t=rnd(D.tgs);if(r.tg!==t.id){r.tg=t.id;log('info',`RID ${r.rid} affiliated → TG ${t.id} (${t.name})`);}}D.otar.forEach(j=>{if(j.state==='run'){j.done=Math.min(j.targets,j.done+1);if(j.done>=j.targets){j.state='done';log('enc',`OTAR "${j.name}" complete (${j.targets} radios)`);}}});
+ D.radios.forEach(r=>{const tx=D.active.some(c=>c.rid===r.rid);const step=tx?0.0016:0.0007;r.lat=clamp(r.lat+(Math.random()-0.5)*step,35.36,35.58);r.lng=clamp(r.lng+(Math.random()-0.5)*step,-97.66,-97.40);if(tx){r.spd=20+Math.random()*40|0;r.last=now();}});
+ if(Math.random()<0.05){const r=rnd(D.radios);const stt=rnd(D.statusList.slice(0,7));D.messages.unshift({id:Date.now(),dir:'in',rid:r.rid,alias:r.alias,kind:'status',body:stt,t:now()});if(D.messages.length>80)D.messages.pop();log('info',`status "${stt}" from ${r.rid}`);}
+ if(Math.random()<0.03){const al=rnd([['warn','Tulsa','VC1 BER spike'],['warn','Norman','CC Tx power low'],['info','FNE','peer re-registered'],['err','Tulsa','site link flap — failsoft armed']]);D.alarms.unshift({id:Date.now(),sev:al[0],src:al[1],msg:al[2],t:now(),ack:false});if(D.alarms.length>60)D.alarms.pop();log(al[0],`ALARM: ${al[2]} (${al[1]})`,al[1]);}
+ if(D.player.playing){const rec=D.recordings.find(x=>x.id===D.player.id);if(rec){D.player.t+=0.3;if(D.player.t>=rec.dur){D.player.t=rec.dur;D.player.playing=false;}}}
+ refreshLive();}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function startSim(){if(RM)return;clearInterval(simT);simT=setInterval(tick,2500);}
+
+// ===== NAV =====
+const NAV=[
+ ['grp','Operations'],
+ ['overview','Overview','M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z'],
+ ['dispatch','Dispatch console','M12 2a4 4 0 014 4v5a4 4 0 01-8 0V6a4 4 0 014-4zM5 11a7 7 0 0014 0M12 18v3'],
+ ['map','Subscriber map','M9 4L3 7v13l6-3 6 3 6-3V4l-6 3zM9 4v13M15 7v13'],
+ ['sites','Sites & channels','M4 7h16M4 12h16M4 17h16'],
+ ['radios','Radios','M3 5h18v14H3zM8 12h.01'],
+ ['tgs','Talkgroups','M9 8a3 3 0 100-6 3 3 0 000 6zM3 20c0-3 3-5 6-5'],
+ ['rec','Recordings','M12 2a3 3 0 013 3v6a3 3 0 01-6 0V5a3 3 0 013-3zM5 11a7 7 0 0014 0'],
+ ['alarms','Alarms & emergency','M12 2l10 18H2zM12 9v5M12 17v.5'],
+ ['msg','Messaging & status','M4 5h16v11H8l-4 4z'],
+ ['reports','Reports / CDR','M4 20V10M10 20V4M16 20v-8M22 20H2'],
+ ['logs','Event log','M4 5h16M4 10h16M4 15h12'],
+ ['grp','Security'],
+ ['kmf','KMF / Keys','M8 12a3 3 0 100-6M11 9h9v3'],
+ ['users','Users & access','M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M19 8v6M16 11h6'],
+ ['grp','P25 System'],
+ ['sys25','System parameters','M12 15a3 3 0 100-6 3 3 0 000 6zM4 12h3M17 12h3M12 4v3M12 17v3'],
+ ['zones','Zones & links','M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10'],
+ ['grp','Configure'],
+ ['fne','FNE core','M12 2l8 5v10l-8 5-8-5V7z'],
+ ['hosts','Hosts & channels','M4 7h16M4 12h16M4 17h16'],
+ ['tgcfg','Talkgroups & RIDs','M9 8a3 3 0 100-6 3 3 0 000 6zM3 20c0-3 3-5 6-5'],
+ ['deploy','Deploy & VPN','M12 2v20M5 9l7-5 7 5'],
+ ['grp','Infrastructure'],
+ ['cluster','Cluster & modules','M12 2l9 5v10l-9 5-9-5V7zM12 2v20M3 7l9 5 9-5'],
+ ['nodes','Site machines','M4 4h16v6H4zM4 14h16v6H4z'],
+ ['updates','Updates','M12 2v20M5 9l7-5 7 5'],
+];
+let view='overview',sel=null;
+function go(v,s){view=v;sel=s||null;render();$('#side').classList.remove('open');$('#bd').classList.remove('on');window.scrollTo(0,0);}
+$('#nav').innerHTML=NAV.map(n=>n[0]==='grp'?`<div class="ngrp">${n[1]}</div>`:`<button data-v="${n[0]}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${n[2].split('M').filter(Boolean).map(p=>`<path d="M${p}"/>`).join('')}</svg>${n[1]}<span class="badge" data-bk="${n[0]}"></span></button>`).join('');
+$('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v);});
+
+function render(){
+ const titles={overview:['Overview','live network'],dispatch:['Dispatch console','web-based, no Windows'],map:['Subscriber map','live GPS positions'],sites:['Sites & channels','status'],radios:['Radios','affiliations'],tgs:['Talkgroups','live status'],rec:['Recordings','call audio archive'],alarms:['Alarms & emergency','faults · emergencies'],msg:['Messaging & status','short data / SDM'],reports:['Reports / CDR','airtime & call detail'],sys25:['System parameters','P25 timers & policy'],zones:['Zones & links','multi-zone / failsoft'],logs:['Event log','central store'],kmf:['KMF / Keys','generate · store · OTAR'],users:['Users & access','roles · site scope · passkeys'],fne:['FNE core','config'],hosts:['Hosts & channels','config — create & edit'],tgcfg:['Talkgroups & RIDs','config'],deploy:['Deploy & VPN','provisioning'],cluster:['Cluster & modules','deploy DVM services across nodes'],nodes:['Site machines','dvmhost management'],updates:['Updates','all components → cluster']};
+ const t=titles[view]||['',''];
+ $('#crumb').innerHTML=`<b>${t[0]}</b>${sel?`<span class="sep">/</span><span>${esc(sel.label||sel.id)}</span>`:`<span class="sep">·</span><span>${t[1]}</span>`}`;
+ $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+ $('#content').innerHTML=({overview:vOverview,dispatch:vDispatch,map:vMap,sites:vSites,radios:vRadios,tgs:vTgs,rec:vRec,logs:vLogs,kmf:vKmf,users:vUsers,fne:vFne,hosts:vHosts,tgcfg:vTgcfg,deploy:vDeploy,cluster:vCluster,nodes:vNodes,updates:vUpdates,alarms:vAlarms,msg:vMsg,reports:vReports,sys25:vSys25,zones:vZones})[view]();
+ if(view==='kmf')updKidPrev();
+}
+
+// chips
+const siteChip=id=>{const s=siteById(id);return s?`<button class="chip" data-nav="sites" data-id="${id}">◉ ${esc(s.name)}</button>`:id;};
+const tgChip=id=>{const t=tgById(id);return t?`<button class="chip" data-nav="tgs" data-id="${id}">▤ ${esc(t.name)}${t.enc?' 🔒':''}</button>`:id;};
+const ridChip=r=>{const x=radioById(r);return `<button class="chip" data-nav="radios" data-id="${r}">▸ ${esc(x?x.alias:r)} · ${r}</button>`;};
+
+// ===== OVERVIEW =====
+function vOverview(){
+ const online=D.sites.filter(s=>s.status==='ok').length;
+ return `<div class="note info"><b>Unified console.</b> This one page runs operations, the dispatch position, configuration (create &amp; edit), KMF/key management and the site machines — designed to run on the FNE itself. Simulated data; graphics-first.</div>
+ <div class="tiles">
+  ${tile('Sites online',`${online}<small>/${D.sites.length}</small>`,'1 degraded','up')}
+  ${tile('Active calls',D.active.length,`${D.sites.reduce((a,s)=>a+s.ch.filter(c=>c.type==='vc').length,0)} voice ch`)}
+  ${tile('Radios',D.radios.filter(r=>r.en).length,'affiliated')}
+  ${tile('Keys in EKC',D.keys.length,`${D.keys.filter(k=>k.type==='TEK').length} TEK`)}
+  ${tile('OTAR jobs',D.otar.filter(j=>j.state==='run').length,'running')}
+ </div>${networkMap()}
+ <div class="grid2"><div class="card"><h3>Live calls <span class="r"><span class="dot"></span>streaming</span></h3><div class="cbody feed" id="feed">${feedRows()}</div></div>
+  <div class="card"><h3>Site machines</h3><div class="cbody" id="nodehealth">${D.nodes.map(n=>`<div class="rw click" data-nav="nodes" data-id="${n.id}"><span class="st ${n.st}"></span><div class="nm"><b>${esc(n.name)}</b><span>${esc(n.role)} · ${n.svcs.length} svc</span></div><div class="mx"><b>${n.cpu}%</b><div>cpu</div></div></div>`).join('')}</div></div></div>`;
+}
+const tile=(l,b,s,up)=>`<div class="tile"><div class="l">${l}</div><div class="b">${b}</div><div class="s ${up||''}">${s}</div></div>`;
+const feedRows=()=>D.calls.slice(0,12).map((c,i)=>`<div class="call ${c.ongoing&&i===0?'new':''}"><div class="mode m-${c.mode}">${c.mode}</div><div class="w"><b>${esc(c.alias)}</b> <span>· ${c.rid}</span><br><span>${esc(c.tg)}${c.enc?' 🔒':''} · ${esc(c.siteName)}</span></div><div class="rt"><b>${c.ongoing?'● live':((c.end-c.start)/1000).toFixed(1)+'s'}</b>${hms(c.start)}</div></div>`).join('')||'<div class="pad" style="color:var(--mute)">Waiting…</div>';
+function networkMap(){const cx=470,cy=140,R=100;const pts=D.sites.map((s,i)=>{const a=-Math.PI/2+i*2*Math.PI/D.sites.length;return{s,x:cx+Math.cos(a)*R,y:cy+Math.sin(a)*R};});let g=`<svg viewBox="0 0 940 280" role="img" aria-label="Network map">`;pts.forEach(p=>{const hot=D.active.some(c=>c.site===p.s.id);g+=`<path class="gedge ${hot?'hot':''}" d="M${cx},${cy} L${p.x},${p.y}"/>`;});g+=`<g class="gnode fne"><circle class="body" cx="${cx}" cy="${cy}" r="32"/><text x="${cx}" y="${cy-1}" text-anchor="middle" fill="#04150f">dvmfne</text><text class="sub" x="${cx}" y="${cy+12}" text-anchor="middle" fill="#0a3">zone core</text></g>`;pts.forEach(p=>{const act=D.active.filter(c=>c.site===p.s.id).length;g+=`<g class="gnode ${p.s.status==='warn'?'warn':''}" data-nav="sites" data-id="${p.s.id}">`;if(act)g+=`<circle class="glow" cx="${p.x}" cy="${p.y}" r="28" fill="var(--acc)"/>`;g+=`<circle class="body" cx="${p.x}" cy="${p.y}" r="25"/><text x="${p.x}" y="${p.y-1}" text-anchor="middle">${esc(p.s.name)}</text><text class="sub" x="${p.x}" y="${p.y+12}" text-anchor="middle">${act} call${act===1?'':'s'}</text></g>`;});return `<div class="mapwrap">${g}</svg></div>`;}
+
+// ===== DISPATCH CONSOLE =====
+function vDispatch(){
+ const d=D.disp;
+ const em=D.emergencies.filter(e=>!e.ack);
+ return `<div class="note info"><b>Web dispatch console.</b> Replaces the Windows-only dvmconsole — talkgroups, PTT, patch, alert tones, a live subscriber map and instant call recall, all in the browser.</div>
+ ${em.length?`<div class="card" style="border-color:var(--bad);margin-bottom:16px"><h3 style="color:var(--bad)">🚨 Active emergencies <span class="r"><button class="btn ghost sm" data-ackall>Acknowledge all</button></span></h3><div class="cbody">${em.map(e=>`<div class="rw"><span class="st err" style="animation:pulse 1s infinite"></span><div class="nm"><b>${esc(e.alias)} · ${e.rid}</b><span>${esc(e.tg)} @ ${esc(e.siteName)} · ${hms(e.t)}</span></div><div class="ac"><button class="btn sm" data-emack="${e.id}">Acknowledge</button><button class="btn ghost sm" data-emgoto="${e.rid}">Locate</button></div></div>`).join('')}</div></div>`:''}
+ <div class="mapbox" id="dmap">${osmMap(230)}</div>
+ <div class="card" style="margin-bottom:16px"><h3>Instant recall <span class="r">last calls — click to replay</span></h3><div class="recall" id="recall">${recallRows()}</div></div>
+ ${D.player.id?playerBar():''}
+ <div class="dtop"><span style="font-weight:600">Position: Dispatch-1</span><span class="tag">${d.sel.size} selected</span><div style="flex:1"></div>
+  <button class="mptt ${d.ptt==='master'?'on':''}" data-mptt>${d.ptt==='master'?'● TRANSMITTING (all selected)':'MASTER PTT'}</button>
+  <button class="btn ghost sm" data-allmute>Mute all</button><button class="btn ghost sm" data-nav2="tgcfg">+ Add talkgroup</button></div>
+ <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px;align-items:center"><span style="font-size:11.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em">Initiate call ${info('uc')}</span>${Object.entries(CT).map(([k,v])=>`<button class="ctbtn" data-newcall="${k}" style="border-color:${v[1]}33">${v[0]}</button>`).join('')}</div>
+ <div class="dispgrid">${D.tgs.map(t=>{const call=D.active.find(c=>c.tgid===t.id);const seld=d.sel.has(t.id);const muted=d.mute.has(t.id);const tx=d.ptt===t.id||(d.ptt==='master'&&seld);
+  return `<div class="tgmod ${seld?'sel':''} ${call||tx?'rx':''}">
+   <div class="mh"><span class="mode m-${t.mode}">${t.mode}</span><b>${esc(t.name)}</b>${t.enc?'<span class="tag enc">🔒</span>':''}<span class="sp"></span><button class="selbtn ${seld?'on':''}" data-seltg="${t.id}" title="Select">SEL</button></div>
+   <div class="act ${call||tx?'':'idle'}">${tx?'<span class="who"><b>● YOU</b> transmitting</span>':call?`<span class="st tx"></span><span class="who"><b>${esc(call.alias)}</b> · ${call.rid}</span>`:'idle · TGID '+t.id}</div>
+   <div class="ctl"><button class="ptt ${d.ptt===t.id?'on':''}" data-ptt="${t.id}">${d.ptt===t.id?'● TX':'PTT'}</button>
+    <button class="minib ${muted?'on':''}" data-mute="${t.id}" title="Mute">${muted?'M':'🔊'}</button>
+    <button class="minib" data-alert="${t.id}" title="Call Alert">AL</button>
+    <button class="minib" data-page="${t.id}" title="Page/announce">PG</button></div>
+  </div>`;}).join('')}</div>
+ <div class="card" style="margin-top:16px"><h3>Quick patch</h3><div class="pad" style="color:var(--mute);font-size:12.5px">Select two or more talkgroups above, then patch them so traffic crosses. <button class="btn sm" data-patchsel style="margin-left:8px">Patch selected</button></div></div>`;
+}
+
+// ===== SITES / RADIOS / TGS / LOGS (ops) =====
+function vSites(){if(sel){const s=siteById(sel.id);if(s)return siteDetail(s);}return `<div class="card"><h3>Sites</h3><div class="cbody">${D.sites.map(s=>{const act=D.active.filter(c=>c.site===s.id).length;return `<div class="rw click" data-nav="sites" data-id="${s.id}"><span class="st ${s.status}"></span><div class="nm"><b>${esc(s.name)}</b><span>peer ${s.peer} · 1 CC + ${s.ch.filter(c=>c.type==='vc').length} VC</span></div><div class="mx"><b>${act} active</b><div>${s.status}</div></div></div>`;}).join('')}</div></div>`;}
+function siteDetail(s){const radios=D.radios.filter(r=>r.site===s.id);return `<button class="btn ghost sm" data-nav="sites" style="margin-bottom:14px">← Sites</button><div class="detgrid"><div><div class="card"><h3>${esc(s.name)} <span class="r"><span class="tag ${s.status==='ok'?'ok':'warn'}">${s.status}</span></span></h3><div class="pad"><div class="kv"><span class="k">Peer ID</span><span class="mono">${s.peer}</span></div><div class="kv"><span class="k">Channels</span><span>1 CC + ${s.ch.filter(c=>c.type==='vc').length} VC</span></div><div class="kv"><span class="k">Machine</span><span>${(()=>{const n=D.nodes.find(n=>n.id===s.id);return n?`<button class="chip" data-nav="nodes" data-id="${n.id}">⬡ ${esc(n.name)}</button>`:'—';})()}</span></div></div></div>
+ <div class="card"><h3>Channels</h3><div class="cbody">${s.ch.map(c=>{const call=D.active.find(x=>x.vc===c.id);return `<div class="rw"><span class="st ${call?'tx':c.st}"></span><div class="nm"><b>${c.no}${c.type==='cc'?' · control':''}</b><span>${c.type==='cc'?'beaconing':'voice'}</span></div><div class="mx">${call?`<b style="color:var(--acc)">● ${esc(call.alias)}</b>`:`<b>idle</b>`}</div></div>`;}).join('')}</div></div></div>
+ <div><div class="card"><h3>Affiliated radios</h3><div class="cbody rows">${radios.map(r=>`<div class="rw click" data-nav="radios" data-id="${r.rid}"><span class="st ${D.active.some(c=>c.rid===r.rid)?'tx':'ok'}"></span><div class="nm"><b>${esc(r.alias)}</b><span class="mono">${r.rid}</span></div><div class="mx">${tgChip(r.tg)}</div></div>`).join('')}</div></div></div></div>`;}
+function vRadios(){if(sel){const r=radioById(sel.id);if(r)return radioDetail(r);}return `<div class="card"><div class="tbar"><input class="inp" id="rq" placeholder="Filter radios" style="min-width:200px"><div style="flex:1"></div><span class="tag">${D.radios.length} radios</span></div><div class="scroll"><table id="rtbl"><thead><tr><th>Radio</th><th>RID</th><th>Home</th><th>Talkgroup</th><th>OTAR</th></tr></thead><tbody>${radioRows()}</tbody></table></div></div>`;}
+function radioRows(f){f=(f||'').toLowerCase();return D.radios.filter(r=>!f||(r.alias+r.rid).toLowerCase().includes(f)).map(r=>`<tr class="rw click" data-nav="radios" data-id="${r.rid}" style="display:table-row"><td><b>${esc(r.alias)}</b></td><td class="mono">${r.rid}</td><td>${siteChip(r.home)}</td><td>${tgChip(r.tg)}</td><td>${r.rekey?'<span class="tag enc">rekey ✓</span>':'<span class="tag">no</span>'}</td></tr>`).join('');}
+function radioDetail(r){const hist=D.calls.filter(c=>c.rid===r.rid).slice(0,10);return `<button class="btn ghost sm" data-nav="radios" style="margin-bottom:14px">← Radios</button><div class="detgrid"><div class="card"><h3>${esc(r.alias)}</h3><div class="pad"><div class="kv"><span class="k">RID</span><span class="mono">${r.rid}</span></div><div class="kv"><span class="k">Home</span><span>${siteChip(r.home)}</span></div><div class="kv"><span class="k">On talkgroup</span><span>${tgChip(r.tg)}</span></div><div class="kv"><span class="k">OTAR rekey</span><span>${r.rekey?'allowed':'no'}</span></div><div class="kv"><span class="k">Status</span><span>${r.en?'<span class="tag ok">enabled</span>':'<span class="tag err">inhibited</span>'}</span></div>
+ <h4 style="font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;margin:16px 0 8px">Unit control — P25 OTA commands</h4>
+ <div class="uc"><button data-uc="check:${r.rid}">📻 Radio check</button><button data-uc="alert:${r.rid}">🔔 Call alert</button><button data-inhibit="${r.rid}">${r.en?'⛔ Inhibit (stun)':'✅ Revive'}</button><button data-uc="monitor:${r.rid}">🎙 Remote monitor</button><button data-uc="regroup:${r.rid}">🔀 Dynamic regroup</button><button data-uc="status:${r.rid}">✉ Request status</button>${r.rekey?`<button data-rekey="${r.rid}">🔑 OTAR rekey</button>`:''}<button class="danger" data-uc="zeroize:${r.rid}">🧨 Zeroize keys</button></div>
+ </div></div><div class="card"><h3>Call history</h3><div class="pad"><div class="tl">${hist.map(c=>`<div class="tlitem"><div class="t">${hms(c.start)}</div>${esc(c.tg)}${c.enc?' 🔒':''} @ ${esc(c.siteName)}</div>`).join('')||'<div style="color:var(--mute)">None.</div>'}</div></div></div></div>`;}
+function vTgs(){if(sel){const t=tgById(sel.id);if(t)return tgDetail(t);}return `<div class="card"><h3>Talkgroups (live)</h3><div class="scroll"><table><thead><tr><th>Talkgroup</th><th>TGID</th><th>Mode</th><th>Enc</th><th>On air</th><th>Members</th></tr></thead><tbody>${D.tgs.map(t=>{const live=D.active.filter(c=>c.tgid===t.id).length;return `<tr class="rw click" data-nav="tgs" data-id="${t.id}" style="display:table-row"><td><b>${esc(t.name)}</b></td><td class="mono">${t.id}</td><td>${t.mode}</td><td>${t.enc?'<span class="tag enc">AES</span>':'—'}</td><td>${live?`<span class="tag ok">● ${live}</span>`:'—'}</td><td class="mono">${D.radios.filter(r=>r.tg===t.id).length}</td></tr>`;}).join('')}</tbody></table></div></div>`;}
+function tgDetail(t){const mem=D.radios.filter(r=>r.tg===t.id);const hist=D.calls.filter(c=>c.tgid===t.id).slice(0,12);const key=D.keys.find(k=>k.tgs.includes(t.id));return `<button class="btn ghost sm" data-nav="tgs" style="margin-bottom:14px">← Talkgroups</button><div class="detgrid"><div><div class="card"><h3>${esc(t.name)} <span class="r"><span class="tag">TGID ${t.id}</span>${t.enc?'<span class="tag enc">encrypted</span>':''}</span></h3><div class="pad"><div class="kv"><span class="k">Mode</span><span>${t.mode}</span></div><div class="kv"><span class="k">Encryption</span><span>${t.enc?'AES-256 strapped':'clear'}</span></div><div class="kv"><span class="k">Key</span><span>${key?`<button class="chip" data-nav="kmf">🔑 ${esc(key.alias)} (0x${key.kid.toString(16).toUpperCase().padStart(4,'0')})</button>`:'—'}</span></div><div class="kv"><span class="k">Members</span><span>${mem.length}</span></div></div></div></div><div class="card"><h3>Call history</h3><div class="pad"><div class="tl">${hist.map(c=>`<div class="tlitem"><div class="t">${hms(c.start)}</div>${ridChip(c.rid)} @ ${esc(c.siteName)}</div>`).join('')||'<div style="color:var(--mute)">None.</div>'}</div></div></div></div>`;}
+let logF='all',logSrc='all';
+function vLogs(){const sources=['all','FNE',...D.sites.map(s=>s.name)];return `<div class="note info"><b>Central store.</b> Every host ships its logs and stats to the FNE over the metadata channel — this is the aggregated fleet view, not one box. ${info('retention')}</div>
+ <div class="card"><div class="tbar"><div class="seg" id="logf">${['all','info','warn','err','enc'].map(f=>`<button data-f="${f}" aria-pressed="${logF===f}">${f.toUpperCase()}</button>`).join('')}</div>
+  <select class="inp" id="logsrc">${sources.map(s=>`<option ${logSrc===s?'selected':''}>${s}</option>`).join('')}</select><div style="flex:1"></div><span class="r" style="color:var(--mute);font-size:12px;display:flex;align-items:center;gap:6px"><span class="dot"></span>live</span></div><div class="log" id="logbody">${logRows()}</div></div>
+ <div class="card"><h3>Log rotation &amp; retention <span class="r">on the FNE</span></h3><div class="pad">
+  <div class="row2"><div class="fg"><label>Keep for (days) ${info('retention')}</label><input class="inp" data-ret="logDays" value="${D.retention.logDays}"></div><div class="fg"><label>Max store (MB)</label><input class="inp" data-ret="logSizeMB" value="${D.retention.logSizeMB}"></div></div>
+  <div class="row2"><div class="fg"><label>Rotate every</label><select class="inp" data-ret="rotate"><option ${D.retention.rotate==='hourly'?'selected':''}>hourly</option><option ${D.retention.rotate==='daily'?'selected':''}>daily</option><option ${D.retention.rotate==='weekly'?'selected':''}>weekly</option></select></div><div class="fg"><label>Store used</label><input class="inp" value="1.2 GB / ${(D.retention.logSizeMB/1024).toFixed(1)} GB" disabled></div></div>
+  <label class="chk"><input type="checkbox" data-ret="compress" ${D.retention.compress?'checked':''}> Compress rotated logs (gzip)</label>
+  <label class="chk"><input type="checkbox" data-ret="syslog" ${D.retention.syslog?'checked':''}> Also forward to an external syslog server</label>
+ </div></div>`;}
+const logRows=()=>D.logs.filter(l=>(logF==='all'||l.lv===logF)&&(logSrc==='all'||(l.src||'FNE')===logSrc)).slice(0,200).map(l=>`<div class="logrow"><span class="mono" style="color:var(--mute)">${hms(l.t)}</span><span class="lv ${l.lv}">${l.lv}</span><span style="color:var(--info);min-width:64px;display:inline-block">${esc(l.src||'FNE')}</span><span>${esc(l.msg)}</span></div>`).join('')||'<div class="pad" style="color:var(--mute)">No matching lines.</div>';
+
+// ===== MAP (OSM-style, drawn — sandbox blocks real tiles) =====
+function osmMap(h){const W=940,laMin=35.36,laMax=35.58,loMin=-97.66,loMax=-97.40;const X=lo=>((lo-loMin)/(loMax-loMin))*W,Y=la=>((laMax-la)/(laMax-laMin))*h;
+ let g=`<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="Subscriber GPS map">`;
+ g+=`<rect x="0" y="0" width="${W}" height="${h}" fill="#0e141b"/>`;
+ g+=`<rect x="${W*0.1}" y="${h*0.55}" width="${W*0.16}" height="${h*0.32}" fill="#122017"/><rect x="${W*0.62}" y="${h*0.1}" width="${W*0.15}" height="${h*0.24}" fill="#122017"/>`;
+ for(let i=1;i<14;i++){const x=W*i/14;g+=`<line x1="${x}" y1="0" x2="${x}" y2="${h}" stroke="#1a2531" stroke-width="1"/>`;}
+ for(let i=1;i<Math.round(h/45);i++){const y=h*i/Math.round(h/45);g+=`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#1a2531" stroke-width="1"/>`;}
+ g+=`<line x1="0" y1="${h*0.32}" x2="${W}" y2="${h*0.44}" stroke="#2b3a30" stroke-width="5"/><line x1="${W*0.46}" y1="0" x2="${W*0.53}" y2="${h}" stroke="#2b3a30" stroke-width="5"/>`;
+ g+=`<path d="M0,${h*0.74} C${W*0.3},${h*0.6} ${W*0.52},${h*0.92} ${W},${h*0.66}" fill="none" stroke="#16384a" stroke-width="7"/>`;
+ const sc={OKC:[35.468,-97.516],NRM:[35.41,-97.47],TUL:[35.54,-97.44]};for(const k in sc){const x=X(sc[k][1]),y=Y(sc[k][0]);g+=`<rect x="${x-5}" y="${y-5}" width="10" height="10" fill="var(--acc)" transform="rotate(45 ${x} ${y})"/><text x="${x+11}" y="${y+4}" fill="var(--mute)" font-size="10" font-weight="600">${k}</text>`;}
+ D.radios.forEach(r=>{const tx=D.active.some(c=>c.rid===r.rid);const x=X(r.lng),y=Y(r.lat);if(tx)g+=`<circle cx="${x}" cy="${y}" r="12" fill="var(--acc)" opacity="0.25"><animate attributeName="r" values="9;18;9" dur="1.4s" repeatCount="indefinite"/></circle>`;g+=`<g class="mk" data-nav="radios" data-id="${r.rid}"><circle cx="${x}" cy="${y}" r="${tx?6:4.5}" fill="${tx?'var(--acc)':'var(--info)'}" stroke="#0e141b" stroke-width="1.5"/><text x="${x+8}" y="${y+3}" fill="var(--ink)" font-size="10" font-weight="600">${esc(r.alias)}</text>${tx?`<text x="${x+8}" y="${y+15}" fill="var(--acc)" font-size="9">${esc(tgById(r.tg)?.name||'')}</text>`:''}</g>`;});
+ return g+`</svg>`;}
+function vMap(){return `<div class="note info"><b>Subscriber GPS.</b> Positions come from P25 inband location reports (dvmloc) aggregated at the FNE. <b>Basemap:</b> this is a drawn schematic — the preview sandbox blocks external map tiles, so in production the same markers ride on OpenStreetMap tiles via Leaflet.</div>
+ <div class="mapbox" id="bigmap">${osmMap(520)}</div>
+ <div class="card"><h3>Tracked subscribers <span class="r">${D.radios.length}</span></h3><div class="scroll"><table><thead><tr><th>Radio</th><th>Talkgroup</th><th>Latitude</th><th>Longitude</th><th>Speed</th><th>Updated</th></tr></thead><tbody id="maplist">${mapListRows()}</tbody></table></div></div>`;}
+const mapListRows=()=>D.radios.map(r=>{const tx=D.active.some(c=>c.rid===r.rid);return `<tr class="rw click" data-nav="radios" data-id="${r.rid}" style="display:table-row"><td><b>${esc(r.alias)}</b> ${tx?'<span class="tag ok">● TX</span>':''}<div class="mono" style="color:var(--mute);font-size:11px">${r.rid}</div></td><td>${tgChip(r.tg)}</td><td class="mono">${r.lat.toFixed(4)}</td><td class="mono">${r.lng.toFixed(4)}</td><td class="mono">${tx?r.spd:0} mph</td><td style="color:var(--mute)">${hms(r.last)}</td></tr>`;}).join('');
+
+// ===== RECORDINGS =====
+function vRec(){return `${D.player.id?playerBar():''}<div class="note info"><b>Call recording.</b> dvmhost/FNE captures call audio centrally; dispatchers replay it here and from the console. Encrypted calls are ${D.retention.recEnc?'recorded as ciphertext':'skipped'} per policy · retention ${D.retention.recDays} days / ${D.retention.recSizeGB} GB.</div>
+ <div class="card"><div class="tbar"><input class="inp" id="recq" placeholder="Filter by alias, RID or talkgroup" style="min-width:240px"><div style="flex:1"></div>
+  <label class="chk" style="margin:0"><input type="checkbox" data-ret="recEnc" ${D.retention.recEnc?'checked':''}> record encrypted</label></div>
+  <div class="scroll"><table><thead><tr><th>Time</th><th>Talkgroup</th><th>Radio</th><th>Site</th><th>Dur</th><th>Enc</th><th></th></tr></thead><tbody id="reclist">${recRows()}</tbody></table></div></div>`;}
+function recRows(f){f=(f||'').toLowerCase();if(!D.recordings.length)return '<tr><td colspan="7" style="padding:20px;color:var(--mute);text-align:center">No recordings yet — they appear here as calls complete.</td></tr>';return D.recordings.filter(r=>!f||(r.alias+r.rid+r.tg).toLowerCase().includes(f)).slice(0,80).map(r=>`<tr style="display:table-row"><td class="mono">${hms(r.time)}</td><td>${tgChip(r.tgid)}</td><td>${ridChip(r.rid)}</td><td>${esc(r.siteName)}</td><td class="mono">${r.dur}s</td><td>${r.enc?'<span class="tag enc">🔒</span>':'—'}</td><td><button class="btn ghost sm" data-play="${r.id}">▶ Play</button></td></tr>`).join('');}
+function playerBar(){const r=D.recordings.find(x=>x.id==D.player.id);if(!r)return '';const pct=r.dur?clamp(D.player.t/r.dur,0,1)*100:0;let w='';for(let i=0;i<30;i++){const hgt=5+Math.abs(Math.sin(i*1.3+(r.dur||1)))*20;w+=`<i style="height:${hgt}px;background:${(i/30*100)<=pct?'var(--acc)':'var(--panel3)'}"></i>`;}
+ return `<div class="pbar" id="playerbar"><button class="btn sm" data-pp>${D.player.playing?'⏸ Pause':'▶ Play'}</button><div style="min-width:160px"><b>${esc(r.alias)}</b> · ${esc(r.tg)}<div style="color:var(--mute);font-size:11px">${hms(r.time)} · ${esc(r.siteName)}</div></div><div class="wave">${w}</div><div class="scrub" style="flex:1"><i style="width:${pct}%"></i></div><span class="mono" style="color:var(--mute);font-size:12px">${D.player.t.toFixed(1)}/${r.dur}s</span><button class="btn ghost sm" data-pclose>✕</button></div>`;}
+const recallRows=()=>D.recordings.slice(0,6).map(r=>`<button class="chip" data-play="${r.id}" style="margin:0 6px 6px 0">▶ ${esc(r.alias)} · ${esc(r.tg)} · ${r.dur}s</button>`).join('')||'<span style="color:var(--mute);font-size:12px">No recent calls recorded yet</span>';
+
+// ===== USERS & ACCESS =====
+const roleLabel={super:'Super admin',site:'Site admin',dispatch:'Dispatcher',readonly:'Read-only'};
+function vUsers(){return `<div class="note enc"><b>Passkeys only.</b> ${info('passkey')} All management sign-in uses WebAuthn passkeys — no passwords anywhere. Each user gets a role and a site scope: a <b>site admin sees and manages only their own site(s)</b> and cannot touch another site.</div>
+ <div class="card"><div class="tbar"><b style="font-size:13.5px">Users</b><div style="flex:1"></div><button class="btn sm" data-adduser>+ Invite user</button></div>
+  <div class="scroll"><table><thead><tr><th>User</th><th>Role ${info('role')}</th><th>Site scope ${info('scope')}</th><th>Passkeys</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead><tbody>${D.users.map(u=>`<tr style="display:table-row"><td><b>${esc(u.name)}</b><div style="color:var(--mute);font-size:11px">${esc(u.email)}</div></td><td><span class="rolepill role-${u.role}">${roleLabel[u.role]}</span></td><td>${u.scope==='all'?'<span class="tag">all sites</span>':siteChip(u.scope)}</td><td><span class="tag ${u.pk?'ok':'warn'}">${u.pk} passkey${u.pk===1?'':'s'}</span></td><td style="color:var(--mute)">${esc(u.last)}</td><td>${u.st==='active'?'<span class="tag ok">active</span>':'<span class="tag warn">pending passkey</span>'}</td><td><button class="btn ghost sm" data-pk="${u.id}">+ Passkey</button></td></tr>`).join('')}</tbody></table></div></div>
+ <div class="grid2"><div class="card"><h3>Roles</h3><div class="pad" style="font-size:13px"><div class="kv"><span class="rolepill role-super">Super admin</span><span style="color:var(--mute)">everything, all sites</span></div><div class="kv"><span class="rolepill role-site">Site admin</span><span style="color:var(--mute)">their site's host, config &amp; keys only</span></div><div class="kv"><span class="rolepill role-dispatch">Dispatcher</span><span style="color:var(--mute)">console, map, recordings</span></div><div class="kv"><span class="rolepill role-readonly">Read-only</span><span style="color:var(--mute)">view, no changes</span></div></div></div>
+ <div class="card"><h3>Your passkeys</h3><div class="pad"><div class="kv"><span>MacBook · Touch ID</span><span style="color:var(--mute)">added Nov 3</span></div><div class="kv"><span>iPhone · Face ID</span><span style="color:var(--mute)">added Nov 3</span></div><button class="btn sm" data-pk="1" style="margin-top:10px">Register a passkey on this device</button></div></div></div>`;}
+
+// ===== CLUSTER & MODULES =====
+function clusterNodes(){const core={id:'core',name:'fne-core',kind:'core',host:'vultr ORD · 2 vCPU / 4 GB'};const edge={id:'edge',name:'fne-edge',kind:'edge',host:'vultr ORD · 1 vCPU / 2 GB · same VPC'};return C.infra.nodes==='2'?[core,edge]:[core];}
+function svcOn(node,id){return D.svcstate[node+':'+id]!=='stopped';}
+function addableFor(node){const k=node.kind;const single=C.infra.nodes==='1';return COMP.filter(c=>{const w=c.where.split(',');const ok=w.includes(k)||(single&&(w.includes('core')||w.includes('edge')));return ok&&!(D.deploy[node.id]||[]).includes(c.id)&&c.id!=='dvmhost';});}
+function vCluster(){
+ const nodes=clusterNodes();
+ return `<div class="note info"><b>One/two-node cloud cluster.</b> ${info('cluster')} dvmfne is the core; the peer and client services below <b>coexist with it on the core node</b>. RF-bound components (dvmhost channels, trunk-recorder, SDR) need hardware — they live at <b>sites</b>, not the cloud. Edge + core share a VPC, so no tunnel between them.</div>
+ <div class="nodegrid">${nodes.map(n=>{const comps=(D.deploy[n.id]||[]);const add=addableFor(n);return `<div class="nodecard"><div class="nh"><div class="ic"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg></div><div style="flex:1"><b>${esc(n.name)}</b><div style="font-size:11.5px;color:var(--mute)">${n.kind==='core'?'FNE core node':'edge node'} · ${esc(n.host)}</div></div><span class="tag ok">${comps.length} modules</span></div>
+   <div class="cbody">${comps.map(id=>{const c=compById(id);if(!c)return '';const on=svcOn(n.id,id);return `<div class="svc"><span class="st ${c.kind==='service'?(on?'ok':'stop'):'ok'}"></span><div class="nm"><b>${id}</b><span>${esc(c.role)}</span></div><div class="ac">${c.kind==='service'||c.kind==='app'||c.kind==='infra'?`<button class="btn ghost sm" data-svctoggle="${n.id}:${id}">${on?'Stop':'Start'}</button>`:'<span class="tag">tool</span>'}${id!=='dvmfne'?`<button class="btn ghost sm" data-rmcomp="${n.id}:${id}">Remove</button>`:''}</div></div>`;}).join('')||'<div class="pad" style="color:var(--mute)">No modules deployed.</div>'}</div>
+   <div class="nodeact">${add.length?`<select class="inp" id="addc-${n.id}" style="flex:1">${add.map(c=>`<option value="${c.id}">${c.id} — ${esc(c.role)}</option>`).join('')}</select><button class="btn sm" data-addcomp="${n.id}">+ Deploy</button>`:'<span style="color:var(--mute);font-size:12px">All eligible modules deployed.</span>'}</div></div>`;}).join('')}</div>
+ <div class="card"><h3>What runs where — coexistence reference</h3><div class="scroll"><table><thead><tr><th>Component</th><th>Repo</th><th>Kind</th><th>Runs on</th><th>Coexists w/ FNE</th><th>Notes</th></tr></thead><tbody>${COMP.map(c=>`<tr><td><b>${c.id}</b></td><td class="mono">${c.repo}</td><td><span class="tag ${kindTag[c.kind]||''}">${c.kind}</span></td><td>${c.where.split(',').map(w=>({core:'core',edge:'edge',site:'site'})[w]).join(' · ')}</td><td>${c.coexist==='yes'?'<span class="tag ok">yes</span>':c.coexist==='is the core'?'<span class="tag info">is the core</span>':'<span class="tag warn">'+esc(c.coexist)+'</span>'}</td><td style="color:var(--mute)">${esc(c.note||'')}</td></tr>`).join('')}</tbody></table></div>
+  <div class="note" style="margin:12px 15px 15px"><b>Rule of thumb:</b> if it only talks IP (bridge, patch, loc, kfdekc, pydvm, this console) it can sit on the core with dvmfne. If it touches RF or an SDR (dvmhost, trunk-recorder, SDR front ends) it needs hardware — a site box or an edge with the radio attached.</div></div>`;
+}
+
+// ===== UPDATES =====
+function vUpdates(){const behind=D.repos.filter(r=>r.installed!==r.latest);const cn=clusterNodes();const targets=[...cn.map(n=>({id:n.id,name:n.name})),...D.nodes.filter(n=>n.id!=='core').map(n=>({id:n.id,name:n.name}))];
+ return `<div class="note info"><b>One-console updates — every component.</b> ${info('update')} Pulls commits from the DVMProject repos, you pick which repos and which nodes, then push. One <span class="mono">dvmhost</span> build updates the FNE, bridge, patch and the channels together; the C# apps come from their own repos.</div>
+ <div class="tiles">${tile('Repos tracked',D.repos.length,'across the project')}${tile('Latest commit',D.commits[0].hash,D.commits[0].date)}${tile('Updates available',behind.length,behind.length?'repos behind':'all current',behind.length?'':'up')}</div>
+ <div class="cols"><div><div class="card"><h3>Recent commits — DVMProject/dvmhost <span class="r"><button class="btn ghost sm" data-fetchcommits>Fetch latest</button></span></h3><div class="cbody">${D.commits.map(c=>`<div class="rw"><span class="st ok"></span><div class="nm"><b>${esc(c.msg)}</b><span class="mono">${c.hash} · ${esc(c.author)} · ${c.date} · ${c.files} files</span></div></div>`).join('')}</div></div>
+  <div class="card"><h3>Target nodes</h3><div class="cbody">${targets.map(t=>`<label class="svc"><input type="checkbox" data-utgt="${t.id}" checked style="accent-color:var(--acc)"><div class="nm" style="margin-left:4px"><b>${esc(t.name)}</b></div></label>`).join('')}</div></div></div>
+ <div><div class="card"><h3>Components &amp; versions</h3><div class="scroll"><table><thead><tr><th>Repo</th><th>Builds</th><th>Installed</th><th>Latest</th><th>Update</th></tr></thead><tbody>${D.repos.map(r=>{const beh=r.installed!==r.latest;return `<tr><td><b>${r.id}</b></td><td style="color:var(--mute);font-size:11.5px">${esc(r.builds)}</td><td class="mono">${r.installed}</td><td class="mono ${beh?'':''}" style="${beh?'color:var(--warn)':''}">${r.latest}</td><td>${beh?`<input type="checkbox" data-urepo="${r.id}" checked style="accent-color:var(--acc)">`:'<span class="tag ok">current</span>'}</td></tr>`;}).join('')}</tbody></table></div><div class="pad"><button class="btn" data-pushupd style="width:100%">Review &amp; push selected repos → selected nodes</button></div></div>
+ <div class="card"><h3>Rollout</h3><div class="cbody" id="rollout">${rolloutRows()}</div></div></div></div>`;}
+function rolloutRows(){if(!D._roll||!D._roll.length)return '<div style="padding:16px;color:var(--mute)">No active rollout. Pick repos + nodes and push.</div>';return D._roll.map(r=>`<div class="job"><div><b>${esc(r.name)}</b><div style="font-size:11.5px;color:var(--mute)">${r.state==='done'?'rebuilt &amp; restarted':'git pull + build…'}</div><div class="prog"><i class="${r.state}" style="width:${r.state==='done'?100:r.pct}%"></i></div></div><span class="tag ${r.state==='done'?'ok':''}">${r.state==='done'?'done':'running'}</span></div>`).join('');}
+
+
+
+// ===== KMF / KEYS =====
+const hex4=n=>'0x'+Number(n).toString(16).toUpperCase().padStart(4,'0');
+function vKmf(){
+ return `<div class="note enc"><b>Motorola's hex/decimal quirk.</b> The <b>Key ID (KID)</b> is shown in <b>hex</b> (what goes over the air), but the <b>CKR</b> — the slot a KVL/KFD points at — is shown in <b>decimal</b>. This console shows the KID in both so you never cross them up. Key values are never displayed — only metadata.</div>
+ <div class="tiles">${tile('Keys stored',D.keys.length,'in key_container.ekc')}${tile('TEKs',D.keys.filter(k=>k.type==='TEK').length,'traffic keys')}${tile('OTAR jobs',D.otar.filter(j=>j.state==='run').length,'running','up')}${tile('Rekey-capable',D.radios.filter(r=>r.rekey).length,'radios')}</div>
+ <div class="cols"><div>
+   <div class="card"><h3>Generate a key</h3><div class="pad">
+     <div class="fg"><label>Alias</label><input class="inp" id="g-alias" placeholder="e.g. Tac 2 TEK"></div>
+     <div class="row2"><div class="fg"><label>Algorithm ${info('algo')}</label><select class="inp" id="g-algo"><option>AES-256</option><option>DES-OFB</option><option>ADP/RC4</option></select></div>
+      <div class="fg"><label>Type ${info('type')}</label><select class="inp" id="g-type"><option>TEK</option><option>KEK</option><option>UKEK</option><option>LLA</option></select></div></div>
+     <div class="row2"><div class="fg"><label>Key ID (KID) ${info('kid')}</label><input class="inp" id="g-kid" value="0x0103"></div>
+      <div class="fg"><label>CKR (decimal) ${info('ckr')}</label><input class="inp" id="g-ckr" value="259"></div></div>
+     <div class="calc" style="font-family:'JetBrains Mono',monospace;font-size:12.5px;background:var(--panel2);border:1px solid var(--edge);border-radius:8px;padding:10px;margin-bottom:10px" id="kidprev"></div>
+     <div style="display:flex;gap:8px"><button class="btn" id="g-roll">🎲 Random KID</button><button class="btn" id="g-make" style="flex:1">Generate &amp; store in EKC</button></div>
+     <div class="note" style="margin:12px 0 0">The key material is generated and sealed into the EKC on the FNE — the actual bytes are never shown here or sent to a browser.</div>
+   </div></div>
+   <div class="card"><h3>Deploy via OTAR ${info('otar')}</h3><div class="pad">
+     <div class="fg"><label>Key</label><select class="inp" id="o-key">${D.keys.filter(k=>k.type==='TEK').map(k=>`<option value="${k.slot}">${esc(k.alias)} · ${hex4(k.kid)}</option>`).join('')}</select></div>
+     <div class="fg"><label>Target talkgroup</label><select class="inp" id="o-tg">${D.tgs.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div>
+     <button class="btn" id="o-go" style="width:100%">Deploy key over OTAR</button>
+     <div class="note" style="margin:12px 0 0">Conventional OTAR: radios must be in coverage and already hold a UKEK. Never-keyed radios need an initial KVL/KFDshield load.</div>
+   </div></div>
+ </div><div>
+   <div class="card keyvault"><h3>Key vault (EKC) <span class="r"><span class="tag enc">${D.keys.length} keys</span></span></h3><div class="scroll"><table><thead><tr><th>Slot</th><th>Alias</th><th>Algo ${info('algo')}</th><th>Key ID ${info('kid')}</th><th>CKR ${info('ckr')}</th><th>SLN ${info('sln')}</th><th>Type ${info('type')}</th><th>TGs</th><th></th></tr></thead><tbody>${keyRows()}</tbody></table></div></div>
+   <div class="card"><h3>OTAR jobs</h3><div class="cbody" id="jobs">${jobRows()}</div></div>
+ </div></div>`;
+}
+const keyRows=()=>D.keys.map(k=>`<tr style="display:table-row"><td class="mono">${k.slot}</td><td><b>${esc(k.alias)}</b></td><td><span class="tag enc">${k.algo}</span></td><td class="mono"><span class="vis"><span class="hx">${hex4(k.kid)}</span> <span class="dc">(${k.kid})</span></span></td><td class="mono">${k.ckr}</td><td class="mono">${k.sln}</td><td>${k.type}</td><td>${k.tgs.map(tgChip).join(' ')||'—'}</td><td><button class="btn ghost sm" data-deploy="${k.slot}">OTAR</button></td></tr>`).join('');
+const jobRows=()=>D.otar.map(j=>{const pct=Math.round(j.done/j.targets*100);return `<div class="job"><div><b>${esc(j.name)}</b><div style="font-size:11.5px;color:var(--mute);margin-top:2px">${j.done}/${j.targets} radios · ${j.when}</div><div class="prog"><i class="${j.state}" style="width:${pct}%"></i></div></div><span class="tag ${j.state==='done'?'ok':''}">${j.state==='done'?'complete':'running'}</span></div>`;}).join('');
+function updKidPrev(){const p=$('#kidprev');if(!p)return;let kid=$('#g-kid').value.trim();let n=kid.toLowerCase().startsWith('0x')?parseInt(kid,16):parseInt(kid,10);if(isNaN(n))n=0;n&=0xFFFF;const ckr=$('#g-ckr').value;p.innerHTML=`Key ID → <span style="color:var(--enc)">hex ${hex4(n)}</span> · <span style="color:var(--mute)">dec ${n}</span><br>CKR → <span style="color:var(--ink)">dec ${esc(ckr)}</span> <span style="color:var(--mute)">(Motorola shows CKR in decimal)</span>`;}
+
+// ===== CONFIG: FNE =====
+const H=`#
+# Produced by DVM Center as a STARTING POINT. DVMProject does NOT support AI-generated
+# configs — diff against the official configs/*.example.yml and verify every value.
+# Hobbyist amateur use only.
+#`;
+function hl(t){return esc(t).replace(/^(\s*#.*)$/gm,'<span class="c">$1</span>').replace(/^(\s*)([\w.\-]+)(:)/gm,'$1<span class="k">$2</span>$3').replace(/: (true|false|-?\d[\d.]*)$/gm,': <span class="v">$1</span>');}
+const outBlock=(fn,txt)=>`<div class="out"><div class="oh"><b>${esc(fn)}</b><span class="sp"></span><button class="copy" data-copy>Copy</button></div><pre data-code>${hl(txt)}</pre></div>`;
+function getp(p){return p.split('.').reduce((o,k)=>o?.[k],C);}function setp(p,v){const ks=p.split('.');let o=C;for(let i=0;i<ks.length-1;i++)o=o[ks[i]];o[ks[ks.length-1]]=v;}
+function fld(path,label,opts={}){const v=getp(path);const ic=opts.help?info(opts.help):'';if(opts.type==='check')return `<label class="chk"><input type="checkbox" data-path="${path}" ${v?'checked':''}> ${label}${ic}</label>`;const lab=`<label>${label}${ic}</label>`;if(opts.type==='select')return `<div class="fg">${lab}<select data-path="${path}">${opts.opts.map(o=>`<option value="${o[0]}" ${v==o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>`;return `<div class="fg">${lab}<input type="${opts.type==='pw'?'password':'text'}" data-path="${path}" value="${esc(v??'')}" ${opts.ph?`placeholder="${opts.ph}"`:''}></div>`;}
+function genFNE(){const f=C.fne,sy=C.sys;return H+`
+daemon: true
+iAgreeNotToBeStupid: false
+master:
+    peerId: ${f.peerId}
+    address: 0.0.0.0
+    port: ${f.port}          # metadata auto = ${(+f.port)+1}
+    password: "${f.password}"
+    allowDMRTraffic: true
+    allowP25Traffic: true
+    allowNXDNTraffic: true
+    workers: ${f.workers}
+    encrypted: ${!!f.encrypted}
+rid_acl:  { file: /opt/dvm/rid_acl.dat }
+peer_acl: { file: /opt/dvm/peer_list.dat }
+talkgroup_rules: { file: /opt/dvm/talkgroup_rules.yml }
+key_container:   { file: /opt/dvm/key_container.ekc }
+kmf: { enable: true }
+`;}
+function vFne(){const f=C.fne;return `<div class="cols"><div><div class="card"><h3>FNE (dvmfne)</h3><div class="pad">${fld('fne.peerId','FNE Peer ID',{help:'host.fneAddr'})}<div class="row2">${fld('fne.port','Traffic port')}${fld('fne.workers','Workers')}</div>${fld('fne.password','Password',{type:'pw'})}${fld('fne.encrypted','Encrypt peer network',{type:'check'})}${fld('fne.rest','Enable REST API',{type:'check'})}</div></div></div><div>${outBlock('fne-config.yml',genFNE())}</div></div>`;}
+
+// ===== CONFIG: HOSTS (create & edit, DMR/XPR) =====
+const hostBadge=t=>({air:'Hotspot (air)',dmr:'DMR repeater',trbo:'MotoTRBO / XPR',quantar:'Quantar · DFSI',gtr:'GTR 8000 · DFSI',diu:'DIU · DFSI/UDP',cc:'Trunking CC',vc:'Trunking VC'})[t]||t;
+const isDfsi=t=>['quantar','gtr','diu','cc','vc'].includes(t);
+const isDMR=t=>['dmr','trbo'].includes(t);
+function genHost(h){const sy=C.sys;const dfsi=isDfsi(h.type);const dmr=isDMR(h.type);return H+`
+# ${hostBadge(h.type)} — ${h.name}
+network: { enable: true, id: ${h.peerId}, address: ${h.fneAddr||'FNE.ADDR'}, port: ${C.fne.port}, password: "${h.pw}" }
+protocols:
+    p25:  { enable: ${dfsi||h.type==='air'?(h.p25!==false&&!dmr):false} }
+    dmr:  { enable: ${dmr||(h.type==='air'&&!!h.dmr)} }
+    nxdn: { enable: false }
+system:
+    identity: ${h.name.slice(0,12)}
+    config: { channelId: ${h.channelId||'2'}, channelNo: ${h.channelNo||'1'}, ${dmr?'colorCode: '+(h.cc||'1'):'nac: '+sy.nac} }
+    cwId: { callsign: ${sy.callsign} }
+    modem:
+        protocol: { type: "uart", mode: "${dfsi?'dfsi':'air'}", uart: { port: ${h.uart||'/dev/ttyUSB0'}, speed: 115200 } }${dfsi?`
+        dfsi: { rtrt: true }`:''}
+`+(h.type==='trbo'?`#
+# MotoTRBO/XPR note: a bare XPR cannot be fed over IP into dvmhost (IPSC/Cap+ are proprietary).
+# This config assumes a DVM modem hearing the XPR over RF, OR an external IPSC->DMR bridge
+# delivering DMR traffic to the FNE. See the XPR graphic on this page.
+`:'');}
+function vHosts(){
+ const ty=[['air','Hotspot / modem (air)'],['dmr','DMR repeater (air)'],['trbo','MotoTRBO / XPR'],['quantar','Quantar (V.24 DFSI)'],['gtr','GTR 8000 (V.24 DFSI)'],['diu','DIU (DFSI/UDP)'],['cc','Trunking — control'],['vc','Trunking — voice']];
+ const lk=[['local','DVM-V24 (USB)'],['udp','DFSI over UDP'],['ctp','Juniper CTP'],['cisco','Cisco']];
+ let items=C.hosts.map((h,i)=>{const dfsi=isDfsi(h.type);const dmr=isDMR(h.type);return `<div class="item"><div class="ih"><b>${esc(h.name)}</b><span class="tag">${esc(hostBadge(h.type))}</span><span class="sp"></span><button class="btn del sm" data-delhost="${i}">Remove</button></div>
+   <div class="row2">${fld('hosts.'+i+'.name','Name')}${fld('hosts.'+i+'.type','Channel type',{type:'select',opts:ty,help:'host.type'})}</div>
+   <div class="row2">${fld('hosts.'+i+'.peerId','Peer ID')}${fld('hosts.'+i+'.fneAddr','FNE address',{help:'host.fneAddr',ph:'fne.example.net'})}</div>
+   ${dfsi?`<div class="row2">${fld('hosts.'+i+'.link','Connection',{type:'select',opts:lk,help:'host.link'})}${fld('hosts.'+i+'.uart','Serial device',{ph:'/dev/ttyUSB0'})}</div>`:''}
+   ${h.type==='air'?`<div style="display:flex;gap:14px;margin-top:4px">${fld('hosts.'+i+'.p25','P25',{type:'check'})}${fld('hosts.'+i+'.dmr','DMR',{type:'check'})}</div>`:''}
+   ${dfsi?`<div class="note" style="margin:6px 0 0"><b style="color:var(--acc)">P25 only</b> — DFSI is a TIA-102 P25 interface.</div>`:''}
+   ${dmr?`<div class="note info" style="margin:6px 0 0"><b>DMR.</b> Enters via the DVM modem (RF). DVM does conventional &amp; Tier III trunking. ${h.type==='trbo'?'XPR over IP is not native — see below.':''}</div>`:''}
+  </div>`;}).join('');
+ return `<div class="note info"><b>Create &amp; edit.</b> This list IS your working config — edit any host and the YAML updates live; it persists in your browser so you come back to an existing setup, not a blank one.</div>
+ <div class="cols"><div>${items}<button class="btn" id="addhost">+ Add host</button></div><div>${C.hosts.map(h=>outBlock('host-'+h.name+'.yml',genHost(h))).join('')}${C.hosts.some(h=>h.type==='trbo')?xprCard():''}</div></div>`;
+}
+function xprCard(){return `<div class="card"><h3>Connecting a MotoTRBO / XPR ${info('xpr')}</h3><div class="pad" style="padding-bottom:4px">${xprDiagram()}</div><div class="pad" style="padding-top:0"><p class="note info" style="margin:0"><b>Honest answer:</b> an XPR's native IP (IP Site Connect / Capacity Plus) is Motorola-proprietary — dvmhost can't speak it, so you can't run its Ethernet straight into DVM. Two real paths: <b>(A) RF</b> — a DVM modem on the XPR's channel, or <b>(B) bridge</b> — an external IPSC↔DMR gateway feeding the FNE's DMR traffic. DMR itself is fully supported (conventional + Tier III).</p></div></div>`;}
+function xprDiagram(){return `<svg viewBox="0 0 880 210" role="img" aria-label="XPR connection paths"><style>.b{fill:var(--panel2);stroke:var(--edge);stroke-width:1.5}.rf{fill:color-mix(in srgb,var(--dmr) 14%,var(--panel));stroke:var(--dmr)}.bf{fill:var(--acc);stroke:#1a1600;stroke-width:2.2}.ext{fill:none;stroke:var(--mute);stroke-dasharray:5 4;stroke-width:1.5}.t{fill:var(--ink);font:600 12px "Hanken Grotesk"}.tf{fill:#1a1600;font:700 12px}.s{fill:var(--mute);font:9.5px "JetBrains Mono"}.e{fill:none;stroke:var(--net,#888);stroke-width:2}.dmr{stroke:var(--dmr)}.el{fill:var(--mute);font:9.5px "JetBrains Mono"}</style>
+ <rect class="rf" x="30" y="30" width="140" height="42" rx="8"/><text class="t" x="100" y="50" text-anchor="middle">XPR repeater</text><text class="s" x="100" y="65" text-anchor="middle">DMR</text>
+ <text class="el" x="100" y="100" text-anchor="middle" fill="var(--acc)">A · RF</text>
+ <rect class="b" x="250" y="30" width="150" height="42" rx="8"/><text class="t" x="325" y="50" text-anchor="middle">DVM modem</text><text class="s" x="325" y="65" text-anchor="middle">hears it over the air</text>
+ <path class="e dmr" d="M170,51 H250"/>
+ <rect class="rf" x="30" y="128" width="140" height="42" rx="8"/><text class="t" x="100" y="148" text-anchor="middle">XPR (IPSC)</text><text class="s" x="100" y="163" text-anchor="middle">IP Site Connect</text>
+ <text class="el" x="100" y="196" text-anchor="middle">B · bridge</text>
+ <rect class="ext" x="250" y="128" width="150" height="42" rx="8"/><text class="t" x="325" y="148" text-anchor="middle">IPSC↔DMR bridge</text><text class="s" x="325" y="163" text-anchor="middle">external, 3rd-party</text>
+ <path class="ext" d="M170,149 H250"/>
+ <rect class="b" x="470" y="79" width="150" height="46" rx="9"/><text class="t" x="545" y="99" text-anchor="middle">dvmhost</text><text class="s" x="545" y="114" text-anchor="middle">DMR</text>
+ <path class="e dmr" d="M400,51 C440,51 450,100 470,100"/><path class="ext" d="M400,149 C440,149 450,102 470,102"/>
+ <rect class="bf" x="700" y="79" width="150" height="46" rx="10"/><text class="tf" x="775" y="106" text-anchor="middle">dvmfne</text>
+ <path class="e" d="M620,102 H700"/>
+ </svg>`;}
+
+// ===== CONFIG: TGS/RIDS =====
+function vTgcfg(){
+ const tg=D.tgs.map((t,i)=>`<div class="item"><div class="ih"><b>${esc(t.name)}</b><span class="tag">${t.mode} · ${t.id}</span>${t.enc?'<span class="tag enc">🔒</span>':''}<span class="sp"></span></div><div class="pad" style="padding:0;color:var(--mute);font-size:12px">Members: ${D.radios.filter(r=>r.tg===t.id).length} · ${t.enc?'strapped encrypted':'clear'}</div></div>`).join('');
+ return `<div class="note info"><b>Shared with dispatch &amp; ops.</b> Talkgroups you define here appear on the dispatch console and in the live views. (Rules editing is wired to the model; full YAML export is on the FNE tab.)</div>
+ <div class="cols"><div><div class="card"><h3>Talkgroups</h3><div class="cbody">${tg}</div><div class="pad"><button class="btn sm" id="addtgc">+ Talkgroup</button></div></div></div>
+ <div>${outBlock('talkgroup_rules.yml',H+'\ngroupVoice:\n'+D.tgs.map(t=>`  - name: ${t.name}\n    config: { active: true, strapping: ${t.enc?1:0} }\n    source: { tgid: ${t.id}, slot: 1 }`).join('\n')+'\n')}</div></div>`;
+}
+
+// ===== DEPLOY + VPN =====
+function genVPN(){const m=C.vpn.mode;const net='10.8.0.0/24';
+ if(m==='routed')return `# Routed / WAN — no overlay. Sites reach the core over existing routed IP or a
+# VPN handled by your edge firewall. Just make sure the FNE ports are reachable:
+#   ${C.fne.port}/udp (traffic) + ${(+C.fne.port)+1}/udp (metadata) from each site.
+# Lock them to known site IPs at the firewall.`;
+ if(m==='tailscale')return `# Tailscale — easiest UDP-capable mesh (WireGuard under the hood).
+tailscale up --advertise-tags=tag:dvm --accept-routes
+# On the core, advertise the FNE if sites use its tailnet name:
+#   tailscale up --advertise-routes=${net}
+# ACL (admin console) — let sites reach the FNE ports only:
+#   {"action":"accept","src":["tag:dvm-site"],"dst":["tag:dvm-core:${C.fne.port},${(+C.fne.port)+1}"]}
+# MagicDNS gives you fne-core.tailnet as the host 'address' in each dvmhost config.`;
+ if(m==='cloudflare')return `# Cloudflare — PREFERRED for the web console & REST (TCP/HTTPS).
+# NOTE: Cloudflare Tunnel does NOT carry arbitrary UDP, and FNE peer traffic is UDP.
+#   → Use Cloudflare for the console/REST, and Tailscale or WireGuard for the UDP peer mesh.
+cloudflared tunnel create dvm-center
+# ~/.cloudflared/config.yml
+tunnel: <TUNNEL-UUID>
+credentials-file: /root/.cloudflared/<UUID>.json
+ingress:
+  - hostname: console.${'${'}DOMAIN}
+    service: http://127.0.0.1:8443
+  - service: http_status:404
+cloudflared tunnel route dns dvm-center console.${'${'}DOMAIN}
+# (UDP site↔core still rides Tailscale/WireGuard — see those options.)`;
+ if(m==='wireguard')return `# WireGuard — manual UDP mesh, site ↔ core. (Edge+core on one VPC usually need NO tunnel.)
+# CORE ${net.replace('0/24','1')}
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <CORE_PRIV>
+[Peer]   # a site
+PublicKey = <SITE_PUB>
+AllowedIPs = 10.8.0.2/32
+# SITE
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = <SITE_PRIV>
+[Peer]
+PublicKey = <CORE_PUB>
+Endpoint = <CORE_PUBLIC_IP>:51820
+AllowedIPs = 10.8.0.0/24
+PersistentKeepalive = 25`;
+ return `# OpenVPN — if you already run it. UDP mode carries the FNE traffic fine.
+# server.conf (core)
+proto udp
+port 1194
+dev tun
+server 10.8.0.0 255.255.255.0
+keepalive 10 60
+# push nothing extra; sites set the FNE 'address' to the core's 10.8.0.1`;
+}
+function vDeploy(){
+ return `<div class="diagram">${deployDiagram()}</div>
+ <div class="note info"><b>Runs on the FNE box.</b> This whole console is served by the core node (single-node or two-node). Edge+core on one VPC talk directly — no tunnel needed between them unless you want isolation. The VPN below is for <b>remote sites ↔ core</b>.</div>
+ <div class="cols"><div><div class="card"><h3>Topology</h3><div class="pad">${fld('infra.nodes','Nodes',{type:'select',opts:[['1','Single node'],['2','Two nodes (core + edge, same VPC)']]})}${fld('infra.region','Region',{type:'select',opts:[['ewr','New Jersey'],['ord','Chicago'],['dfw','Dallas'],['lax','Los Angeles']]})}</div></div>
+  <div class="card"><h3>Site linking (VPN) ${info('vpn')}</h3><div class="pad">${fld('vpn.mode','Method',{type:'select',opts:[['routed','Routed / WAN (no overlay)'],['tailscale','Tailscale'],['cloudflare','Cloudflare (preferred for web)'],['wireguard','WireGuard'],['openvpn','OpenVPN']]})}
+   <div class="note" style="margin:8px 0 0">${({routed:'Simplest — you already have routing/VPN at the edge.',tailscale:'Zero-config UDP mesh; great default for site↔core.',cloudflare:'Best for exposing the web console/REST securely; pair with Tailscale/WG for UDP.',wireguard:'Full control, manual keys; what you pick for a pure UDP mesh.',openvpn:'Fine if you already run it; use UDP mode.'})[C.vpn.mode]}</div></div></div>
+ </div><div>${outBlock('fne-config.yml',genFNE())}${outBlock(({routed:'routing-notes.txt',tailscale:'tailscale-setup.sh',cloudflare:'cloudflared-config.yml',wireguard:'wg0.conf',openvpn:'openvpn.conf'})[C.vpn.mode],genVPN())}</div></div>`;
+}
+function deployDiagram(){const two=C.infra.nodes==='2';return `<svg viewBox="0 0 880 200" role="img" aria-label="Deployment with VPN to sites"><style>.b{fill:var(--panel2);stroke:var(--edge);stroke-width:1.5}.n{fill:var(--panel);stroke:var(--acc);stroke-width:2}.t{fill:var(--ink);font:600 12px "Hanken Grotesk"}.s{fill:var(--mute);font:9.5px "JetBrains Mono"}.e{fill:none;stroke:#888;stroke-width:2}.v{fill:none;stroke:var(--pur);stroke-width:1.6;stroke-dasharray:5 3}.vl{fill:var(--pur);font:9.5px "JetBrains Mono"}</style>
+ ${[0,1,2].map(i=>`<rect class="b" x="30" y="${28+i*52}" width="150" height="40" rx="8"/><text class="t" x="105" y="${48+i*52}" text-anchor="middle">Site ${i+1} dvmhost</text><text class="s" x="105" y="${62+i*52}" text-anchor="middle">on-site PC</text><path class="v" d="M180,${48+i*52} C320,${48+i*52} 330,100 ${two?430:470},100"/>`).join('')}
+ <text class="vl" x="300" y="150" text-anchor="middle">VPN: ${C.vpn.mode}</text>
+ ${two?`<g><rect class="n" x="430" y="40" width="150" height="54" rx="10"/><text class="t" x="505" y="63" text-anchor="middle">core (dvmfne)</text><text class="s" x="505" y="80" text-anchor="middle">+ this console</text><rect class="n" x="430" y="110" width="150" height="46" rx="10"/><text class="t" x="505" y="137" text-anchor="middle">edge</text><path class="e" d="M505,94 V110"/><text class="vl" x="600" y="105" text-anchor="start" fill="var(--mute)">same VPC — no tunnel</text></g>`:`<rect class="n" x="430" y="70" width="190" height="60" rx="10"/><text class="t" x="525" y="95" text-anchor="middle">single node</text><text class="s" x="525" y="112" text-anchor="middle">dvmfne + console</text>`}
+ </svg>`;}
+
+// ===== INFRASTRUCTURE: NODES =====
+function vNodes(){
+ if(sel){const n=D.nodes.find(x=>x.id===sel.id);if(n)return nodeDetail(n);}
+ return `<div class="note info"><b>Manage the machines, not just the FNE.</b> ${info('node')} Every site runs its own dvmhost. Restart services, push config and read logs per machine from here.</div>
+ <div class="nodegrid">${D.nodes.map(n=>nodeCard(n)).join('')}</div>`;
+}
+function nodeCard(n){return `<div class="nodecard"><div class="nh"><div class="ic"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg></div><div style="flex:1"><b>${esc(n.name)}</b><div style="font-size:11.5px;color:var(--mute)">${esc(n.role)} · ${esc(n.host)}</div></div><span class="tag ${n.st==='ok'?'ok':'warn'}">${n.st==='ok'?'healthy':'degraded'}</span></div>
+ <div class="meter"><div class="mt"><span>CPU</span><b>${n.cpu}%</b></div><div class="bar"><i class="${n.cpu>70?'bad':n.cpu>55?'warn':''}" style="width:${n.cpu}%"></i></div></div>
+ <div class="meter"><div class="mt"><span>Memory</span><b>${n.mem}%</b></div><div class="bar"><i class="${n.mem>80?'bad':''}" style="width:${n.mem}%"></i></div></div>
+ <div class="svcs">${n.svcs.map(s=>`<span class="s"><span class="d"></span>${esc(s)}</span>`).join('')}</div>
+ <div class="nodeact"><button class="btn ghost sm" data-noderestart="${n.id}">Restart dvmhost</button><button class="btn ghost sm" data-nodepush="${n.id}">Push config</button><button class="btn ghost sm" data-nav="nodes" data-id="${n.id}">Logs →</button>${n.ver!=='R06A'?`<span class="tag warn">update: ${n.ver}→R06A</span>`:''}</div></div>`;}
+function nodeDetail(n){return `<button class="btn ghost sm" data-nav="nodes" style="margin-bottom:14px">← Machines</button><div class="detgrid"><div>${nodeCard(n)}</div><div class="card"><h3>${esc(n.name)} — recent log</h3><div class="log">${D.logs.slice(0,30).map(l=>`<div class="logrow"><span class="mono" style="color:var(--mute)">${hms(l.t)}</span><span class="lv ${l.lv}">${l.lv}</span><span>${esc(l.msg)}</span></div>`).join('')}</div></div></div>`;}
+
+// ===== live refresh =====
+// ===== EMERGENCY BAR =====
+function emBar(){const el=$('#embar');if(!el)return;const n=D.emergencies.filter(e=>!e.ack).length;if(!n){el.className='';el.innerHTML='';return;}const e=D.emergencies.find(x=>!x.ack);el.className='embar';el.innerHTML=`<span>🚨 EMERGENCY — ${esc(e.alias)} (${e.rid}) on ${esc(e.tg)} @ ${esc(e.siteName)}${n>1?` · +${n-1} more`:''}</span><span class="x" data-emgo>View / acknowledge →</span>`;}
+
+// ===== ALARMS & EMERGENCY =====
+function vAlarms(){const act=D.alarms.filter(a=>!a.ack);const em=D.emergencies.filter(e=>!e.ack);
+ return `<div class="tiles">${tile('Active emergencies',em.length,em.length?'acknowledge now':'none','')}${tile('Active alarms',act.length,`${D.alarms.filter(a=>a.sev==='err'&&!a.ack).length} critical`)}${tile('Sites degraded',D.sites.filter(s=>s.status!=='ok').length,'see below')}${tile('Failsoft',D.sys25.siteTrunking?'armed':'off','per-site fallback')}</div>
+ <div class="card"><h3>Emergencies <span class="r">${em.length} active</span></h3><div class="cbody">${D.emergencies.length?D.emergencies.slice(0,10).map(e=>`<div class="rw"><span class="st ${e.ack?'idle':'err'}" ${e.ack?'':'style="animation:pulse 1.1s infinite"'}></span><div class="nm"><b>${esc(e.alias)} · ${e.rid}</b><span>${esc(e.tg)} @ ${esc(e.siteName)} · ${hms(e.t)}</span></div><div class="ac">${e.ack?'<span class="tag">acknowledged</span>':`<button class="btn sm" data-emack="${e.id}">Acknowledge</button>`}<button class="btn ghost sm" data-emclr="${e.id}">Clear</button></div></div>`).join(''):'<div class="pad" style="color:var(--mute)">No emergencies. (A radio hitting its emergency button shows here and across the top bar.)</div>'}</div></div>
+ <div class="card"><h3>Alarms &amp; faults <span class="r"><button class="btn ghost sm" data-ackall>Ack all</button></span></h3><div class="cbody">${D.alarms.slice(0,30).map(a=>`<div class="rw"><span class="sevdot sev-${a.sev}"></span><div class="nm"><b>${esc(a.msg)}</b><span>${esc(a.src)} · ${hms(a.t)}</span></div><div class="ac">${a.ack?'<span class="tag">ack</span>':`<button class="btn ghost sm" data-aack="${a.id}">Ack</button>`}</div></div>`).join('')||'<div class="pad" style="color:var(--mute)">No alarms.</div>'}</div></div>`;}
+
+// ===== MESSAGING & STATUS (short data) =====
+function vMsg(){return `<div class="note info"><b>Short data (SDM).</b> ${info('sdm')} Send text or a predefined status to a radio or talkgroup; received statuses land in the inbox. P25 short-data messaging + status/MDC updates.</div>
+ <div class="cols"><div><div class="card"><h3>Send</h3><div class="pad">
+   <div class="fg"><label>To</label><select class="inp" id="m-to"><optgroup label="Talkgroups">${D.tgs.map(t=>`<option value="tg:${t.id}">TG ${t.id} · ${esc(t.name)}</option>`).join('')}</optgroup><optgroup label="Units">${D.radios.map(r=>`<option value="rid:${r.rid}">${esc(r.alias)} · ${r.rid}</option>`).join('')}</optgroup></select></div>
+   <div class="fg"><label>Message</label><input class="inp" id="m-body" placeholder="Type a short message…"></div>
+   <button class="btn" data-msgsend style="width:100%">Send text</button>
+   <h4 style="font-size:12px;color:var(--mute);margin:14px 0 8px;text-transform:uppercase;letter-spacing:.04em">Quick status</h4>
+   <div style="display:flex;flex-wrap:wrap;gap:7px">${D.statusList.map(s=>`<button class="statusbtn" data-sendstatus="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+ </div></div></div>
+ <div><div class="card"><h3>Inbox <span class="r">${D.messages.length} messages</span></h3><div class="cbody rows" id="msgbox">${msgRows()}</div></div></div></div>`;}
+const msgRows=()=>D.messages.slice(0,40).map(m=>`<div class="rw"><span class="st ${m.dir==='in'?'ok':'idle'}"></span><div class="nm"><b>${esc(m.alias||m.to||'')} ${m.dir==='in'?'':'→'}</b><span>${m.kind==='status'?'status: ':''}${esc(m.body)}</span></div><div class="mx">${hms(m.t)}<div>${m.dir==='in'?'received':'sent'}</div></div></div>`).join('')||'<div class="pad" style="color:var(--mute)">No messages.</div>';
+
+// ===== REPORTS / CDR =====
+function barChart(data,unit){const max=Math.max(1,...data.map(d=>d[1]));return `<div class="cbar">${data.map(d=>`<div class="col"><b>${d[1]}${unit||''}</b><i style="height:${Math.round(d[1]/max*120)}px"></i><span>${esc(d[0])}</span></div>`).join('')}</div>`;}
+function hBars(data,unit){const max=Math.max(1,...data.map(d=>d[1]));return `<div class="hbars">${data.map(d=>`<div class="hbar"><span>${esc(d[0])}</span><div class="tr"><i style="width:${Math.round(d[1]/max*100)}%"></i></div><b class="mono">${d[1]}${unit||''}</b></div>`).join('')}</div>`;}
+function vReports(){
+ const byTg={};D.calls.forEach(c=>{byTg[c.tg]=(byTg[c.tg]||0)+(c.end?((c.end-c.start)/1000):c.dur);});const tgAir=Object.entries(byTg).map(([k,v])=>[k,Math.round(v)]).sort((a,b)=>b[1]-a[1]).slice(0,6);
+ const byHr=[];for(let i=5;i>=0;i--){const h=new Date(Date.now()-i*3600e3).getHours();byHr.push([h+':00',Math.round(8+Math.random()*40)]);}
+ const bySite={};D.calls.forEach(c=>{bySite[c.siteName]=(bySite[c.siteName]||0)+1;});const siteCalls=Object.entries(bySite).map(([k,v])=>[k,v]);
+ const total=D.calls.length,emerg=D.calls.filter(c=>c.ct==='emerg').length,enc=D.calls.filter(c=>c.enc).length;
+ return `<div class="note info"><b>Call detail &amp; airtime.</b> Derived from the FNE's central records — airtime per talkgroup, call volume by hour and site, and a raw CDR you can export. ${info('cdr')}</div>
+ <div class="tiles">${tile('Calls logged',total,'session')}${tile('Emergency calls',emerg,'this session')}${tile('Encrypted',total?Math.round(enc/total*100)+'%':'0%','of calls')}${tile('Busy / queued','0','no contention')}</div>
+ <div class="grid2"><div class="card"><h3>Calls by hour</h3><div class="chartbox">${barChart(byHr)}</div></div>
+  <div class="card"><h3>Airtime by talkgroup (s)</h3><div class="cbody">${hBars(tgAir,'s')}</div></div></div>
+ <div class="card"><h3>Call detail records <span class="r"><button class="btn ghost sm" data-exportcdr>Export CSV</button></span></h3><div class="scroll"><table><thead><tr><th>Time</th><th>Type</th><th>Talkgroup</th><th>Radio</th><th>Site</th><th>Dur</th><th>Enc</th></tr></thead><tbody>${D.calls.slice(0,40).map(c=>`<tr style="display:table-row"><td class="mono">${hms(c.start)}</td><td><span class="tag" style="color:${(CT[c.ct]||CT.group)[1]}">${(CT[c.ct]||CT.group)[0]}</span></td><td>${tgChip(c.tgid)}</td><td>${ridChip(c.rid)}</td><td>${esc(c.siteName)}</td><td class="mono">${c.end?((c.end-c.start)/1000).toFixed(1):'live'}s</td><td>${c.enc?'🔒':'—'}</td></tr>`).join('')}</tbody></table></div></div>`;}
+
+// ===== SYSTEM PARAMETERS (P25) =====
+function sp(key,label,unit,help){const v=D.sys25[key];return `<div class="fg"><label>${label}${help?info(help):''}</label><input class="inp" data-sp="${key}" value="${v}"><div style="font-size:11px;color:var(--mute);margin-top:3px">${unit||''}</div></div>`;}
+function vSys25(){const s=D.sys25;return `<div class="note info"><b>P25 system policy.</b> ${info('sys25')} The timers, priorities and fallback behavior that make this act like a real trunked system. These map to FNE/dvmhost trunking parameters.</div>
+ <div class="grid2"><div class="card"><h3>Timers</h3><div class="pad"><div class="row2">${sp('hangTime','Call hang time','seconds — channel held after unkey','hang')}${sp('ccBcst','CC broadcast interval','seconds between TSBK beacons')}</div><div class="row2">${sp('regTTL','Registration TTL','minutes before a unit must re-register')}${sp('affTTL','Affiliation TTL','minutes before affiliation expires')}</div>${sp('maxCall','Max call duration','seconds before a hung call is dropped')}</div></div>
+ <div class="card"><h3>Call policy</h3><div class="pad">
+   <div class="fg"><label>Preemption ${info('preempt')}</label><select class="inp" data-sp="preempt"><option value="off" ${s.preempt==='off'?'selected':''}>Off</option><option value="emergency" ${s.preempt==='emergency'?'selected':''}>Emergency only</option><option value="ruthless" ${s.preempt==='ruthless'?'selected':''}>Ruthless (priority)</option></select></div>
+   <label class="chk"><input type="checkbox" data-sp="busyQueue" ${s.busyQueue?'checked':''}> Busy-call queue with callback</label>
+   ${sp('queueDepth','Queue depth','calls held when all VCs busy')}
+   <label class="chk"><input type="checkbox" data-sp="lateEntry" ${s.lateEntry?'checked':''}> Late-entry (join call in progress)</label>
+   <label class="chk"><input type="checkbox" data-sp="interconnect" ${s.interconnect?'checked':''}> Telephone interconnect enabled</label>
+ </div></div></div>
+ <div class="card"><h3>Resilience</h3><div class="pad"><div class="row2">
+   <label class="chk"><input type="checkbox" data-sp="siteTrunking" ${s.siteTrunking?'checked':''}> Site trunking on core loss ${info('failsoft')}</label>
+   ${sp('failsoftTG','Failsoft talkgroup','TGID units fall back to if trunking fails')}
+ </div><div class="note" style="margin:8px 0 0">When a site loses the FNE it drops to <b>site trunking</b> (local calls only); if the control channel itself fails it goes to <b>failsoft</b> — every radio reverts to the failsoft talkgroup in conventional repeat.</div></div></div>`;}
+
+// ===== ZONES =====
+function vZones(){return `<div class="note info"><b>Multi-zone.</b> ${info('zones')} Each zone is an FNE with its sites; zones peer-replicate so a subscriber roams across the whole wide-area network. A real ASTRO 25 "zone."</div>
+ <div class="nodegrid">${D.zones.map(z=>`<div class="nodecard"><div class="nh"><div class="ic"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5v10l-9 5-9-5V7z"/></svg></div><div style="flex:1"><b>${esc(z.name)}</b><div style="font-size:11.5px;color:var(--mute)">peer ${z.peer} · ${z.sites} sites</div></div><span class="tag ${z.state==='wide'?'ok':'warn'}">${z.state==='wide'?'wide-area':'site trunking'}</span></div>
+  <div class="cbody"><div class="kv" style="padding:9px 15px"><span class="k">Role</span><span>${z.self?'this zone (home)':'peer zone (replicated)'}</span></div><div class="kv" style="padding:9px 15px"><span class="k">Link</span><span>${z.self?'—':'<span class="tag ok">up · 48 ms</span>'}</span></div></div>
+  ${z.self?'':`<div class="nodeact"><button class="btn ghost sm" data-zresync="${z.id}">Resync config</button><button class="btn ghost sm">View peer</button></div>`}</div>`).join('')}</div>
+ <div class="card"><h3>Roaming &amp; adjacency</h3><div class="pad" style="color:var(--mute);font-size:13px">Subscribers roam between sites via <span class="mono">adj_site_map.yml</span> and between zones via FNE replication. A unit registered in the Tulsa zone that drives into an OKC site is handed off automatically; its home zone is notified so wide-area group calls still reach it.</div></div>`;}
+
+function refreshLive(){
+ emBar();
+ if(view==='overview'){const f=$('#feed');if(f)f.innerHTML=feedRows();const m=$('.mapwrap');if(m)m.outerHTML=networkMap();}
+ else if(view==='dispatch'){const mp=$('#dmap');if(mp)mp.innerHTML=osmMap(200);const ir=$('#recall');if(ir)ir.innerHTML=recallRows();$$('.tgmod').forEach(()=>{});render();}
+ else if(view==='map'){const mp=$('#bigmap');if(mp)mp.innerHTML=osmMap(520);const t=$('#maplist');if(t)t.innerHTML=mapListRows();}
+ else if(view==='logs'){const b=$('#logbody');if(b)b.innerHTML=logRows();}
+ else if(view==='rec'){const b=$('#reclist');if(b)b.innerHTML=recRows();const pl=$('#playerbar');if(pl&&D.player.id)pl.outerHTML=playerBar();}
+ else if(view==='kmf'){const j=$('#jobs');if(j)j.innerHTML=jobRows();}
+ else if(view==='tgs'&&!sel){render();}
+ else if(view==='alarms')render();
+ else if(view==='msg'){const b=$('#msgbox');if(b)b.innerHTML=msgRows();}
+ else if(view==='updates'){if(D._roll)D._roll.forEach(r=>{if(r.state==='run'){r.pct=Math.min(100,(r.pct||0)+20);if(r.pct>=100){r.state='done';const rp=D.repos.find(x=>x.id===r.repo);if(rp)rp.installed=rp.latest;const nd=D.nodes.find(x=>x.id===r.node);if(nd&&r.repo==='dvmhost'&&rp)nd.ver=rp.latest;log('info',`${r.name} complete`,r.node==='core'?'FNE':(D.nodes.find(x=>x.id===r.node)||{}).name||'FNE');}}});const j=$('#rollout');if(j)j.innerHTML=rolloutRows();}
+}
+
+// ===== events =====
+document.addEventListener('click',e=>{
+ const nav=e.target.closest('[data-nav]');if(nav){const id=nav.dataset.id;let label;if(nav.dataset.nav==='sites'&&id)label=siteById(id)?.name;if(nav.dataset.nav==='radios'&&id)label=radioById(id)?.alias;if(nav.dataset.nav==='tgs'&&id)label=tgById(id)?.name;if(nav.dataset.nav==='nodes'&&id)label=D.nodes.find(n=>n.id===id)?.name;go(nav.dataset.nav,id?{id,label}:null);return;}
+ const n2=e.target.closest('[data-nav2]');if(n2){go(n2.dataset.nav2);return;}
+ const t=e.target;
+ if(t.dataset.copy!==undefined){const pre=t.closest('.out').querySelector('[data-code]');navigator.clipboard?.writeText(pre.innerText).then(()=>{t.textContent='Copied';t.classList.add('ok');setTimeout(()=>{t.textContent='Copy';t.classList.remove('ok');},1200);}).catch(()=>toast('Copy failed'));return;}
+ if(t.closest('#logf')){const b=t.closest('button');if(b){logF=b.dataset.f;render();}return;}
+ if(t.dataset.play!==undefined){const rec=D.recordings.find(x=>x.id==t.dataset.play);if(rec){D.player={id:rec.id,t:0,playing:true};if(view!=='rec')go('rec');else render();}return;}
+ if(t.dataset.pp!==undefined){D.player.playing=!D.player.playing;render();return;}
+ if(t.dataset.pclose!==undefined){D.player={id:null,t:0,playing:false};render();return;}
+ if(t.dataset.recset!==undefined){go('logs');toast('Retention lives on the Event log page');return;}
+ if(t.dataset.adduser!==undefined){const id=Math.max(0,...D.users.map(u=>u.id))+1;D.users.push({id,name:'Invited user',email:'invite@site.example',role:'site',scope:'okc',pk:0,last:'—',st:'pending'});log('info',`user invited (id ${id}) — awaiting passkey`);toast('Invite sent — they register a passkey to activate');render();return;}
+ if(t.dataset.pk!==undefined){const u=D.users.find(x=>x.id==t.dataset.pk);toast('Passkey prompt would appear (WebAuthn)');if(u){u.pk++;if(u.st==='pending')u.st='active';log('info',`passkey registered for ${u.name}`);}render();return;}
+ if(t.dataset.fetchcommits!==undefined){toast('Fetched latest from DVMProject/dvmhost');return;}
+ if(t.dataset.pushupd!==undefined){const repos=$$('[data-urepo]:checked').map(x=>x.dataset.urepo);const nodes=$$('[data-utgt]:checked').map(x=>x.dataset.utgt);if(!repos.length){toast('Pick at least one repo with an update');return;}if(!nodes.length){toast('Pick at least one node');return;}D._roll=[];repos.forEach(rp=>nodes.forEach(nd=>{const nm=(clusterNodes().find(n=>n.id===nd)||D.nodes.find(n=>n.id===nd)||{name:nd}).name;D._roll.push({repo:rp,node:nd,name:`${rp} → ${nm}`,state:'run',pct:0});}));log('warn',`update push: ${repos.length} repo(s) → ${nodes.length} node(s)`);toast('Rollout started — staged');render();return;}
+ if(t.dataset.addcomp!==undefined){const node=t.dataset.addcomp;const s=$('#addc-'+node);if(s&&s.value){(D.deploy[node]=D.deploy[node]||[]).push(s.value);log('info',`deployed ${s.value} on ${node}`);toast('Module deployed');render();}return;}
+ if(t.dataset.rmcomp!==undefined){const [node,id]=t.dataset.rmcomp.split(':');D.deploy[node]=(D.deploy[node]||[]).filter(x=>x!==id);log('warn',`removed ${id} from ${node}`);render();return;}
+ if(t.dataset.svctoggle!==undefined){const k=t.dataset.svctoggle;D.svcstate[k]=D.svcstate[k]==='stopped'?'running':'stopped';const id=k.split(':')[1];log(D.svcstate[k]==='stopped'?'warn':'info',`${id} ${D.svcstate[k]}`);render();return;}
+ // dispatch
+ if(t.dataset.ptt!==undefined){const id=+t.dataset.ptt;D.disp.ptt=D.disp.ptt===id?null:id;render();return;}
+ if(t.dataset.mptt!==undefined){D.disp.ptt=D.disp.ptt==='master'?null:'master';render();return;}
+ if(t.dataset.seltg!==undefined){const id=+t.dataset.seltg;D.disp.sel.has(id)?D.disp.sel.delete(id):D.disp.sel.add(id);render();return;}
+ if(t.dataset.mute!==undefined){const id=+t.dataset.mute;D.disp.mute.has(id)?D.disp.mute.delete(id):D.disp.mute.add(id);render();return;}
+ if(t.dataset.alert!==undefined){toast('Call Alert sent on TG '+t.dataset.alert);log('info',`Call Alert sent → TG ${t.dataset.alert}`);return;}
+ if(t.dataset.page!==undefined){toast('Page tone on TG '+t.dataset.page);return;}
+ if(t.dataset.allmute!==undefined){D.tgs.forEach(x=>D.disp.mute.add(x.id));render();toast('All muted');return;}
+ if(t.dataset.patchsel!==undefined){if(D.disp.sel.size>=2){log('info',`patch: ${[...D.disp.sel].join(' ↔ ')}`);toast('Patched selected talkgroups');}else toast('Select 2+ talkgroups first');return;}
+ // radios
+ if(t.dataset.inhibit!==undefined){const r=radioById(t.dataset.inhibit);r.en=!r.en;log(r.en?'info':'warn',`RID ${r.rid} ${r.en?'enabled':'INHIBITED'}`);render();return;}
+ if(t.dataset.rekey!==undefined){const r=radioById(t.dataset.rekey);D.otar.unshift({id:Date.now(),name:`Rekey ${r.alias}`,targets:1,done:0,state:'run',when:hms(now())});log('enc',`OTAR rekey queued for ${r.rid}`);toast('OTAR job started');go('kmf');return;}
+ // kmf
+ if(t.id==='g-roll'){$('#g-kid').value=hex4(Math.random()*0xFFFF|0);updKidPrev();return;}
+ if(t.id==='g-make'){const kid=(()=>{let k=$('#g-kid').value.trim();let n=k.toLowerCase().startsWith('0x')?parseInt(k,16):parseInt(k,10);return isNaN(n)?0:n&0xFFFF;})();const slot=Math.max(0,...D.keys.map(k=>k.slot))+1;D.keys.push({slot,alias:$('#g-alias').value||('Key '+slot),algo:$('#g-algo').value,type:$('#g-type').value,kid,ckr:+$('#g-ckr').value||kid,sln:kid.toString(16).toUpperCase().padStart(4,'0'),tgs:[],created:new Date().toISOString().slice(0,10)});log('enc',`key generated & stored: ${$('#g-algo').value} ${hex4(kid)} slot ${slot}`);toast('Key generated and stored in EKC');render();return;}
+ if(t.dataset.deploy!==undefined||t.id==='o-go'){const slot=t.dataset.deploy!==undefined?+t.dataset.deploy:+$('#o-key').value;const k=D.keys.find(x=>x.slot===slot);const tg=t.id==='o-go'?tgById(+$('#o-tg').value):null;const tgt=D.radios.filter(r=>r.rekey).length;D.otar.unshift({id:Date.now(),name:`Deploy ${k?k.alias:'key'}${tg?' → '+tg.name:''}`,targets:tgt,done:0,state:'run',when:hms(now())});if(k&&tg&&!k.tgs.includes(tg.id)){k.tgs.push(tg.id);const T=tgById(tg.id);if(T)T.enc=true;}log('enc',`OTAR deploy: ${k?hex4(k.kid):''}${tg?' → TG '+tg.id:''}`);toast('Key deploying over OTAR');go('kmf');return;}
+ // hosts/config
+ if(t.id==='addhost'){C.hosts.push({id:Date.now(),name:'New-Host',type:'air',peerId:'3100'+(C.hosts.length+10),pw:'peerpass',link:'local',p25:true,channelId:'2',channelNo:'1'});save();render();return;}
+ if(t.dataset.delhost!==undefined){C.hosts.splice(+t.dataset.delhost,1);save();render();return;}
+ if(t.id==='addtgc'){const id=Math.max(0,...D.tgs.map(x=>x.id))+1;D.tgs.push({id,name:'TG '+id,mode:'P25',enc:false});render();return;}
+ // nodes
+ if(t.dataset.noderestart!==undefined){log('warn',`dvmhost restart requested on ${t.dataset.noderestart}`);toast('Restart signal sent');return;}
+ if(t.dataset.nodepush!==undefined){log('info',`config pushed to ${t.dataset.nodepush}`);toast('Config pushed');return;}
+ // unit control
+ if(t.dataset.uc!==undefined){const [cmd,rid]=t.dataset.uc.split(':');const r=radioById(rid);if(!r)return;const names={check:'Radio check',alert:'Call alert',monitor:'Remote monitor',regroup:'Dynamic regroup',status:'Status request',zeroize:'Zeroize'};if(cmd==='zeroize'){r.rekey=false;log('enc',`ZEROIZE sent to RID ${rid} — keys wiped`);toast('Zeroize command sent — radio keys wiped');}else if(cmd==='regroup'){log('info',`Dynamic regroup: RID ${rid} forced to patch group`);toast('Dynamic regroup sent');}else{log(cmd==='monitor'?'warn':'info',`${names[cmd]} → RID ${rid}`);toast(names[cmd]+' sent to '+r.alias);}render();return;}
+ // emergency / alarms
+ if(t.dataset.emack!==undefined){const em=D.emergencies.find(x=>x.id==t.dataset.emack);if(em){em.ack=true;log('info',`emergency acknowledged: RID ${em.rid}`);}render();return;}
+ if(t.dataset.emclr!==undefined){D.emergencies=D.emergencies.filter(x=>x.id!=t.dataset.emclr);log('info','emergency cleared');render();return;}
+ if(t.dataset.emgoto!==undefined){go('radios',{id:t.dataset.emgoto,label:radioById(t.dataset.emgoto)?.alias});return;}
+ if(t.dataset.emgo!==undefined||t.closest('[data-emgo]')){go('alarms');return;}
+ if(t.dataset.ackall!==undefined){D.emergencies.forEach(x=>x.ack=true);D.alarms.forEach(x=>x.ack=true);log('info','all emergencies/alarms acknowledged');render();return;}
+ if(t.dataset.aack!==undefined){const a=D.alarms.find(x=>x.id==t.dataset.aack);if(a)a.ack=true;render();return;}
+ // messaging
+ if(t.dataset.msgsend!==undefined){const to=$('#m-to').value,body=$('#m-body').value.trim();if(!body){toast('Type a message first');return;}const[kind,id]=to.split(':');const label=kind==='tg'?('TG '+id):(radioById(id)?.alias||id);D.messages.unshift({id:Date.now(),dir:'out',to:label,body,kind:'text',t:now()});log('info',`SDM text → ${label}: ${body.slice(0,40)}`);$('#m-body').value='';toast('Message sent');render();return;}
+ if(t.dataset.sendstatus!==undefined){const to=$('#m-to')?.value||'';const[kind,id]=to.split(':');const label=kind==='tg'?('TG '+id):(radioById(id)?.alias||'all');D.messages.unshift({id:Date.now(),dir:'out',to:label,body:t.dataset.sendstatus,kind:'status',t:now()});log('info',`status → ${label}: ${t.dataset.sendstatus}`);toast('Status sent');render();return;}
+ // reports
+ if(t.dataset.exportcdr!==undefined){const rows=[['time','type','talkgroup','rid','site','dur_s','enc']].concat(D.calls.map(c=>[new Date(c.start).toISOString(),(CT[c.ct]||CT.group)[0],c.tg,c.rid,c.siteName,(c.end?((c.end-c.start)/1000).toFixed(1):''),c.enc?'1':'0']));const csv=rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n');navigator.clipboard?.writeText(csv).then(()=>toast('CDR copied as CSV ('+(rows.length-1)+' rows)')).catch(()=>toast('Copy failed'));return;}
+ // zones
+ if(t.dataset.zresync!==undefined){log('info',`zone ${t.dataset.zresync} config resync requested`);toast('Zone resync queued');return;}
+ // call type initiate (dispatch)
+ if(t.dataset.newcall!==undefined){startCall(t.dataset.newcall);render();return;}
+});
+$('#content').addEventListener('input',e=>{const el=e.target;if(el.dataset.path){setp(el.dataset.path,el.type==='checkbox'?el.checked:el.value);save();const a=document.activeElement,p=a?.dataset?.path,ss=a?.selectionStart;render();if(p){const n=document.querySelector(`[data-path="${p}"]`);if(n){n.focus();try{n.setSelectionRange(ss,ss);}catch(e){}}}}
+ else if(el.id==='rq'){const b=$('#rtbl tbody');if(b)b.innerHTML=radioRows(el.value);}
+ else if(el.id==='recq'){const b=$('#reclist');if(b)b.innerHTML=recRows(el.value);}
+ else if(el.id==='logsrc'){logSrc=el.value;const b=$('#logbody');if(b)b.innerHTML=logRows();}
+ else if(el.dataset.ret){D.retention[el.dataset.ret]=el.type==='checkbox'?el.checked:el.value;}
+ else if(el.dataset.sp){const k=el.dataset.sp;D.sys25[k]=el.type==='checkbox'?el.checked:(isNaN(+el.value)||el.value===''?el.value:+el.value);}
+ else if(['g-kid','g-ckr'].includes(el.id))updKidPrev();});
+// info popover
+const pop=$('#pop');let popB=null;
+document.addEventListener('click',e=>{const b=e.target.closest('.i');if(b){e.preventDefault();if(popB===b){pop.classList.remove('on');popB=null;return;}pop.innerHTML=HELP[b.dataset.help].replace(/\n/g,'<br>').replace(/`([^`]+)`/g,'<span class="mono">$1</span>');const r=b.getBoundingClientRect();const pw=Math.min(300,innerWidth-24);pop.style.width=pw+'px';pop.classList.add('on');let x=r.left;if(x+pw>innerWidth-12)x=innerWidth-pw-12;pop.style.left=Math.max(12,x)+'px';pop.style.top=(r.bottom+8)+'px';popB=b;return;}if(!e.target.closest('.pop')){pop.classList.remove('on');popB=null;}});
+$('#menub').addEventListener('click',()=>{$('#side').classList.toggle('open');$('#bd').classList.toggle('on');});
+$('#bd').addEventListener('click',()=>{$('#side').classList.remove('open');$('#bd').classList.remove('on');});
+function badges(){$$('[data-bk]').forEach(el=>{const v=el.dataset.bk;let n='';if(v==='sites')n=D.sites.length;if(v==='kmf'&&D.otar.some(j=>j.state==='run'))n=D.otar.filter(j=>j.state==='run').length;if(v==='dispatch')n=D.active.length||'';if(v==='nodes'&&D.nodes.some(x=>x.st!=='ok'))n='!';if(v==='hosts')n=C.hosts.length;if(v==='alarms'){const c=D.emergencies.filter(e=>!e.ack).length+D.alarms.filter(a=>!a.ack).length;n=c||'';}if(v==='msg')n=D.messages.filter(m=>m.dir==='in'&&!m.seen).length||'';el.textContent=n||'';});}
+function clock(){$('#clock').textContent=hms(now())+' CST';badges();}
+clock();setInterval(clock,1000);
+render();startSim();
+}
+</script>
+</body>
+</html>

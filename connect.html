@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How subscribers connect into a DVM system</title>
+<meta name="claude:search" content="Interactive diagrams of how radios connect into a Digital Voice Modem (DVM) FNE network: DVM modem with an analog repeater, a Motorola Quantar over V.24/DFSI, a Motorola GTR 8000 over V.24, a single P25 trunking site with a control channel and voice channels built from GTR 8000 stations, and a full multi-site trunked network using only GTRs. Shows what hardware and dvmhost software runs at each RF site. Architectural signal-chain diagrams with a scenario selector.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#fbfbf9,#14161a);--panel:light-dark(#fff,#1c2026);--panel2:light-dark(#f4f4f1,#232830);
+ --ink:light-dark(#15171b,#e9ebee);--mute:light-dark(#5c6066,#949aa3);--edge:light-dark(#e3e3de,#2d333d);
+ --acc:#ffd400;--accink:#1a1600;
+ --rf:light-dark(#c0392b,#ff7a66);--serial:light-dark(#2f6fb0,#73b0ee);--net:light-dark(#15171b,#e9ebee);
+ --rest:light-dark(#8a5cc0,#c29bf0);--audio:light-dark(#0b7a5e,#49d6ab);}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;line-height:1.08;font-weight:600}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+
+header{padding:38px 0 18px}
+header h1{font-size:clamp(30px,4.4vw,48px);max-width:20ch}
+header p{max-width:74ch;color:var(--mute);margin:14px 0 0}
+.banner{margin:18px 0 0;background:color-mix(in srgb,var(--acc) 15%,var(--panel));border:1px solid color-mix(in srgb,var(--acc) 45%,var(--edge));border-radius:9px;padding:11px 14px;font-size:13px}
+
+/* universal chain legend */
+.chain{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:22px 0 6px;font-size:12.5px}
+.chain .b{background:var(--panel);border:1px solid var(--edge);border-radius:7px;padding:7px 11px;font-weight:600}
+.chain .a{color:var(--mute);font-size:16px}
+
+/* tabs */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);padding:14px 0;margin-top:18px;position:sticky;top:0;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);z-index:5}
+.tab{background:var(--panel);border:1px solid var(--edge);border-radius:9px;padding:9px 14px;text-align:left;min-height:44px;display:flex;flex-direction:column;gap:1px;flex:1 1 180px}
+.tab b{font-weight:600;font-size:13.5px}
+.tab span{font-size:11.5px;color:var(--mute)}
+.tab[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tab[aria-pressed=true] span{color:color-mix(in srgb,var(--bg) 65%,transparent)}
+
+.stage{display:grid;grid-template-columns:1fr;gap:18px;margin:20px 0}
+@media(min-width:1000px){.stage{grid-template-columns:1fr 310px}}
+.diagram{background:var(--panel);border:1px solid var(--edge);border-radius:13px;padding:10px;overflow:hidden}
+.diagram .scroll{overflow-x:auto}
+svg.dg{display:block;width:100%;height:auto}
+svg.dg text{font-family:"Hanken Grotesk",system-ui,sans-serif}
+
+/* diagram nodes */
+.n rect{stroke-width:1.6}
+.n .t{font-size:13px;font-weight:600}
+.n .s{font-size:10.5px}
+.k-sub rect{fill:var(--panel2);stroke:var(--edge)}
+.k-rf rect{fill:color-mix(in srgb,var(--rf) 14%,var(--panel));stroke:var(--rf)}
+.k-if rect{fill:color-mix(in srgb,var(--acc) 22%,var(--panel));stroke:color-mix(in srgb,var(--acc) 70%,var(--edge))}
+.k-host rect{fill:color-mix(in srgb,var(--audio) 15%,var(--panel));stroke:var(--audio)}
+.k-cc rect{fill:color-mix(in srgb,var(--audio) 26%,var(--panel));stroke:var(--audio);stroke-width:2.4}
+.k-fne rect{fill:var(--acc);stroke:#1a1600;stroke-width:2.4}
+.k-app rect{fill:var(--panel2);stroke:var(--edge)}
+rect.k-site{fill:none;stroke:var(--edge);stroke-dasharray:5 4}
+.n .t{fill:var(--ink)}.n .s{fill:var(--mute)}
+.k-fne .t{fill:#1a1600}.k-fne .s{fill:#4a3d00}
+.k-cc .t,.k-host .t{fill:var(--ink)}
+.zl{fill:var(--mute);font-size:11px;font-weight:600;letter-spacing:.04em}
+.edge{fill:none;stroke-width:2}
+.e-rf{stroke:var(--rf)}.e-serial{stroke:var(--serial)}.e-net{stroke:var(--net)}
+.e-rest{stroke:var(--rest);stroke-dasharray:4 4}.e-audio{stroke:var(--audio)}
+.flow{stroke-dasharray:7 7;animation:dash 1s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-14}}
+.elab{font-size:10px;fill:var(--mute);font-family:"JetBrains Mono",monospace}
+.elab.bg{paint-order:stroke;stroke:var(--panel);stroke-width:3px}
+
+/* detail panel */
+.detail{background:var(--panel);border:1px solid var(--edge);border-radius:13px;padding:18px;align-self:start}
+.detail h2{font-size:20px}
+.detail .tagrow{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.detail .tg{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:5px;background:var(--panel2);border:1px solid var(--edge)}
+.detail h3{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:16px 0 7px}
+.detail ul{margin:0;padding:0;list-style:none}
+.detail li{font-size:13.5px;padding:6px 0;border-top:1px solid var(--edge);display:flex;gap:8px}
+.detail li::before{content:"";flex:none;width:7px;height:7px;border-radius:2px;background:var(--acc);margin-top:6px}
+.detail li b{font-weight:600}
+
+/* site build section */
+.build{background:var(--panel);border:1px solid var(--edge);border-radius:13px;padding:0;margin:8px 0 28px;overflow:hidden}
+.build h2{font-size:20px;padding:18px 20px 4px}
+.build>p{color:var(--mute);font-size:13.5px;padding:0 20px 14px;max-width:80ch}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:11px;letter-spacing:.03em;text-transform:uppercase;color:var(--mute);font-weight:600;padding:10px 16px;border-bottom:1px solid var(--edge);background:var(--panel2);white-space:nowrap}
+td{padding:11px 16px;border-bottom:1px solid var(--edge);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td b{font-weight:600}
+.count{font-family:"JetBrains Mono",monospace;font-weight:500}
+@media(max-width:620px){table{font-size:12.5px}.stack thead{display:none}.stack tr{display:grid;padding:8px 0}.stack td{padding:3px 16px;border:0}.stack td::before{content:attr(data-l);color:var(--mute);font-weight:600;display:block;font-size:11px}}
+
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:4px 0 0;font-size:12px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:16px;height:3px;border-radius:2px;background:var(--c)}
+footer{border-top:1px solid var(--edge);padding:18px 0 46px;font-size:12px;color:var(--mute)}
+footer p{max-width:92ch;margin:6px 0}
+.tbtn{position:fixed;top:14px;right:14px;background:var(--panel);border:1px solid var(--edge);border-radius:8px;width:38px;height:38px;display:grid;place-items:center;z-index:9}
+.tbtn svg{width:17px;height:17px}
+</style>
+</head>
+<body>
+<button class="tbtn" id="theme" aria-label="Toggle theme"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg></button>
+
+<header class="wrap">
+  <h1>How radios get into a DVM system</h1>
+  <p>Every subscriber is RF first. What changes is the box between the antenna and the FNE. Below: the analog-modem path, a Motorola Quantar and a GTR 8000 over V.24, and a full P25 trunked network built from nothing but GTR 8000 stations and dvmhost.</p>
+  <div class="banner"><b>Hobbyist context.</b> DVM is amateur-use software and must never run a public-safety system. Driving commercial Motorola stations this way is an interop exercise, and each station still has to be legally programmed for the band and modes you're licensed for.</div>
+
+  <div class="chain">
+    <span class="b">Subscriber radio</span><span class="a">→ RF →</span>
+    <span class="b">Base station / repeater</span><span class="a">→ interface →</span>
+    <span class="b">dvmhost</span><span class="a">→ peer link →</span>
+    <span class="b">dvmfne</span>
+  </div>
+  <div class="legend">
+    <span><i style="--c:var(--rf)"></i>RF / air interface</span>
+    <span><i style="--c:var(--serial)"></i>V.24 / USB serial</span>
+    <span><i style="--c:var(--net)"></i>FNE peer link (UDP 62031/2)</span>
+    <span><i style="--c:var(--rest)"></i>REST control (CC→VC)</span>
+    <span><i style="--c:var(--audio)"></i>vocoded audio</span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="tabs" id="tabs">
+    <button class="tab" data-s="0" aria-pressed="true"><b>DVM modem + analog</b><span>The usual starting point</span></button>
+    <button class="tab" data-s="1" aria-pressed="false"><b>Quantar · conventional</b><span>V.24 / DFSI</span></button>
+    <button class="tab" data-s="2" aria-pressed="false"><b>GTR 8000 · conventional</b><span>V.24 / DFSI</span></button>
+    <button class="tab" data-s="3" aria-pressed="false"><b>Trunking site · GTRs</b><span>1 control + N voice</span></button>
+    <button class="tab" data-s="4" aria-pressed="false"><b>Multi-site trunked net</b><span>GTRs only</span></button>
+  </div>
+
+  <div class="stage">
+    <div class="diagram"><div class="scroll"><svg class="dg" id="svg" role="img"></svg></div></div>
+    <aside class="detail" id="detail"></aside>
+  </div>
+</div>
+
+<div class="wrap">
+  <section class="build">
+    <h2>Full trunking with only GTR 8000s — per-site build</h2>
+    <p>What you physically rack at each RF site. In an ASTRO 25 system this is where the GCP&nbsp;8000 site controller lives; with DVM, <b>dvmhost running the control channel is the site controller</b>, and dvmfne is the zone/core. One GTR = one RF channel = one V.24 adapter = one dvmhost process.</p>
+    <div class="scroll"><table class="stack"><thead><tr>
+      <th>Role at the site</th><th>Qty (example 1+3)</th><th>Hardware</th><th>Software</th><th>Key config</th>
+    </tr></thead><tbody id="buildtbl"></tbody></table></div>
+  </section>
+</div>
+
+<footer class="wrap">
+  <p><b>What dvmhost does and doesn't replace.</b> dvmhost (control channel) takes over the site controller's job of assigning channels and managing affiliations, and dvmfne replaces the core/zone switching — so no GCP&nbsp;8000 or ASTRO core is needed. It does <b>not</b> give you site-wide GPS timing, so simulcast still needs a real frequency/time reference; a multicast (non-simulcast) multi-channel site doesn't.</p>
+  <p>Motorola facts (GTR 8000 capabilities, V.24 support, GCP&nbsp;8000 role) are from Motorola Solutions product material and a dealer forum; DVM wiring is from the dvmhost README and the dvmv24 project. This is a concept reference, not a config to paste — DVMProject won't support AI-written configs, so verify against their example files.</p>
+</footer>
+
+<script>
+{
+const svg=document.getElementById('svg');
+const NS="http://www.w3.org/2000/svg";
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+// node: {id,x,y,w,h,k,t,s}  edge:{a,b,label,style,as,bs(side:l/r/t/b),curve}
+const SC=[
+{ // 0 DVM modem + analog
+ title:"DVM modem + analog radio",
+ sub:"The most common hobbyist build",
+ tags:["Conventional","Any mode","DVM-V1 or hotspot"],
+ h:360,
+ zones:[[90,"Over the air"],[300,"At the radio"],[520,"Host computer"],[800,"Network"]],
+ nodes:[
+  ["sub",20,150,140,60,"sub","Subscriber radios","P25 / DMR / NXDN"],
+  ["rpt",210,150,150,60,"rf","Analog radio / repeater","FM transceiver"],
+  ["mod",410,150,150,60,"if","DVM-V1 modem","or MMDVM hotspot"],
+  ["host",610,150,160,64,"host","dvmhost","does the baseband + vocoding"],
+  ["fne",830,150,140,64,"fne","dvmfne","network core"],
+ ],
+ edges:[
+  ["sub","rpt","RF","rf","r","l"],
+  ["rpt","mod","disc / mod audio","audio","r","l"],
+  ["mod","host","USB","serial","r","l"],
+  ["host","fne","peer","net","r","l"],
+ ],
+ points:[
+  ["dvmhost is the brains","The modem only moves audio/IQ. dvmhost decodes and generates the digital waveform and handles all P25/DMR/NXDN logic."],
+  ["One modem = one channel","A duplex modem gives you one conventional repeater channel."],
+ ]},
+{ // 1 Quantar conventional
+ title:"Motorola Quantar — conventional",
+ sub:"P25 station over V.24 / DFSI",
+ tags:["Conventional","P25","V.24 / DFSI","dvmv24"],
+ h:360,
+ zones:[[90,"Over the air"],[300,"RF station"],[520,"Adapter"],[720,"Host"],[930,"Net"]],
+ nodes:[
+  ["sub",20,150,140,60,"sub","Subscriber radios","P25"],
+  ["q",205,145,160,70,"rf","Motorola Quantar","does RF + IMBE vocoding"],
+  ["v24",415,150,150,60,"if","DVM-V24 adapter","V.24 → USB"],
+  ["host",610,145,170,70,"host","dvmhost","DFSI mode · conventional","P25 logic + networking"],
+  ["fne",835,150,135,64,"fne","dvmfne","network core"],
+ ],
+ edges:[
+  ["sub","q","RF","rf","r","l"],
+  ["q","v24","V.24","serial","r","l"],
+  ["v24","host","USB","serial","r","l"],
+  ["host","fne","peer","net","r","l"],
+ ],
+ points:[
+  ["Split of labor","The Quantar handles RF and IMBE voice frames; dvmhost speaks P25 DFSI to it and bridges onto the FNE. No DIU needed."],
+  ["Firmware","Use DVM-V24 firmware 2.0+ and set dvmhost's modem protocol mode to <span class='mono'>dfsi</span>."],
+  ["One station = one channel","A single Quantar is one conventional channel."],
+ ]},
+{ // 2 GTR conventional
+ title:"Motorola GTR 8000 — conventional",
+ sub:"Same V.24 path, newer station",
+ tags:["Conventional","P25","V.24","dvmv24","CPS required"],
+ h:360,
+ zones:[[90,"Over the air"],[300,"RF station"],[520,"Adapter"],[720,"Host"],[930,"Net"]],
+ nodes:[
+  ["sub",20,150,140,60,"sub","Subscriber radios","P25"],
+  ["g",205,145,160,70,"rf","GTR 8000 base radio","RF + IMBE · V.24 & IP capable"],
+  ["v24",415,150,150,60,"if","DVM-V24 adapter","V.24 → USB"],
+  ["host",610,145,170,70,"host","dvmhost","DFSI mode · conventional"],
+  ["fne",835,150,135,64,"fne","dvmfne","network core"],
+ ],
+ edges:[
+  ["sub","g","RF","rf","r","l"],
+  ["g","v24","V.24 wireline","serial","r","l"],
+  ["v24","host","USB","serial","r","l"],
+  ["host","fne","peer","net","r","l"],
+ ],
+ points:[
+  ["GTR speaks V.24 natively","The GTR 8000 is V.24 and IP capable with no extra option for V.24, so it drops into the same path as a Quantar."],
+  ["You must program it","Set the GTR up in Motorola CPS for the right band, P25 conventional, and V.24 wireline / base-radio mode first."],
+  ["Ignore the native IP side","The GTR's own ASTRO 25 IP interface is Motorola-proprietary; V.24 is the open interop path into DVM."],
+ ]},
+{ // 3 single trunk site
+ title:"P25 trunking site — GTR 8000s",
+ sub:"One control channel + N voice channels",
+ tags:["Trunking","P25","1× CC + N× VC","GTRs only","no GCP 8000"],
+ h:470,
+ zones:[[90,"Subscribers"],[300,"RF channels (GTRs)"],[560,"Host PC(s)"],[850,"Core"]],
+ nodes:[
+  ["sub",20,200,140,66,"sub","Subscribers","roam/affiliate on the site"],
+  ["site",195,60,560,370,"site","",""],
+  ["gc",210,80,150,56,"rf","GTR #1 — control","control-channel freq"],
+  ["g1",210,180,150,52,"rf","GTR #2 — voice","traffic ch 1"],
+  ["g2",210,260,150,52,"rf","GTR #3 — voice","traffic ch 2"],
+  ["g3",210,340,150,52,"rf","GTR #N — voice","traffic ch N"],
+  ["vc0",400,78,160,60,"cc","dvmhost — CC","+ DVM-V24 · grants channels"],
+  ["vc1",400,176,160,56,"host","dvmhost — VC1","+ DVM-V24"],
+  ["vc2",400,258,160,56,"host","dvmhost — VC2","+ DVM-V24"],
+  ["vc3",400,340,160,56,"host","dvmhost — VCN","+ DVM-V24"],
+  ["fne",800,200,150,66,"fne","dvmfne","zone / core switch"],
+ ],
+ edges:[
+  ["sub","gc","RF CC","rf","r","l"],
+  ["sub","g1","RF","rf","r","l",1],
+  ["gc","vc0","V.24","serial","r","l"],
+  ["g1","vc1","V.24","serial","r","l"],
+  ["g2","vc2","V.24","serial","r","l"],
+  ["g3","vc3","V.24","serial","r","l"],
+  ["vc0","vc1","REST grant","rest","b","t",2],
+  ["vc0","vc2","","rest","b","t",2],
+  ["vc0","vc3","","rest","b","t",2],
+  ["vc0","fne","peer","net","r","l"],
+  ["vc1","fne","peer","net","r","l"],
+  ["vc2","fne","peer","net","r","l"],
+  ["vc3","fne","peer","net","r","l"],
+ ],
+ points:[
+  ["dvmhost is the site controller","The CC instance broadcasts the control channel (TSBKs), tracks affiliations, and tells a voice channel to go active when it grants a call."],
+  ["CC commands the VCs","The control-channel dvmhost reaches each voice-channel dvmhost over its REST API to assign and clear calls."],
+  ["Channel plan","All instances share <span class='mono'>iden_table.dat</span> (base freq, spacing, bandwidth) so the CC can tell radios where to tune. Build it with iden-channel-calculator."],
+  ["RF plumbing","N+1 GTRs means real-world combining: duplexers / a transmit combiner and a receive multicoupler per site."],
+ ]},
+{ // 4 multi-site
+ title:"Multi-site trunked network — GTRs only",
+ sub:"Several GTR sites, one FNE",
+ tags:["Trunking","Multi-site","Roaming","adj_site_map"],
+ h:480,
+ zones:[[110,"RF sites"],[640,"Core & clients"]],
+ nodes:[
+  ["s1",40,40,250,120,"site","",""],
+  ["s1t",54,48,110,16,"zl","SITE 1",""],
+  ["s1c",60,72,100,40,"cc","CC","GTR+host"],
+  ["s1v",175,72,100,40,"host","VC ×2","GTR+host"],
+  ["s2",40,180,250,120,"site","",""],
+  ["s2t",54,188,110,16,"zl","SITE 2",""],
+  ["s2c",60,212,100,40,"cc","CC","GTR+host"],
+  ["s2v",175,212,100,40,"host","VC ×3","GTR+host"],
+  ["s3",40,320,250,120,"site","",""],
+  ["s3t",54,328,110,16,"zl","SITE 3",""],
+  ["s3c",60,352,100,40,"cc","CC","GTR+host"],
+  ["s3v",175,352,100,40,"host","VC ×2","GTR+host"],
+  ["fne",400,200,170,80,"fne","dvmfne","zone / core · switches between sites"],
+  ["con",640,120,170,56,"app","dvmconsole","dispatch"],
+  ["brg",640,205,170,56,"app","dvmbridge","analog / AllStar"],
+  ["fne2",640,300,170,56,"app","peer FNE","another zone"],
+ ],
+ edges:[
+  ["s1c","fne","peer","net","r","l"],
+  ["s1v","fne","","net","r","l"],
+  ["s2c","fne","peer","net","r","l"],
+  ["s2v","fne","","net","r","l"],
+  ["s3c","fne","peer","net","r","l"],
+  ["s3v","fne","","net","r","l"],
+  ["fne","con","","net","r","l"],
+  ["fne","brg","","net","r","l"],
+  ["fne","fne2","peer-link","net","r","l"],
+ ],
+ points:[
+  ["Each site is scenario 3","A site is just a CC+VC GTR cluster peered to the FNE. Add sites by adding clusters."],
+  ["Roaming","<span class='mono'>adj_site_map.yml</span> tells each site about its neighbours so subscribers roam and the FNE steers calls to where a radio is affiliated."],
+  ["The FNE is the zone","dvmfne switches traffic between sites and to consoles/bridges, and can peer to another FNE to grow the network."],
+  ["Same box, more of it","No new software per site — just more GTR+V.24+dvmhost stacks and FNE config."],
+ ]},
+];
+
+const BUILD=[
+ ["Control channel","1","GTR 8000 + DVM-V24 adapter + Linux PC (or shared PC)","dvmhost (control-channel role)","Control-channel freq, site ID, iden_table.dat, voice-channel list"],
+ ["Voice channels","N (e.g. 3)","GTR 8000 + DVM-V24 each","dvmhost (voice-channel role) each","channelId / channelNo, REST endpoint the CC calls"],
+ ["Network core","1 (shared)","Linux PC / VPS","dvmfne","talkgroup_rules.yml, peer_list.dat, adj_site_map.yml"],
+ ["RF distribution","1 set","Tx combiner, Rx multicoupler, duplexers, antenna","—","Per-channel tuning"],
+ ["Timing (simulcast only)","opt.","GPS-disciplined reference","—","Only if you run simulcast; multicast sites skip it"],
+ ["Station programming","per GTR","PC with Motorola CPS","CPS / RSS","Band, P25, V.24 wireline / base-radio mode"],
+];
+
+function anchor(n,side){const{x,y,w,h}=n;return side==="l"?[x,y+h/2]:side==="r"?[x+w,y+h/2]:side==="t"?[x+w/2,y]:[x+w/2,y+h];}
+function draw(i){
+ const s=SC[i];
+ const byId={};s.nodes.forEach(n=>byId[n[0]]={id:n[0],x:n[1],y:n[2],w:n[3],h:n[4],k:n[5],t:n[6],s:n[7]});
+ const W=980,H=s.h;
+ svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ svg.style.minWidth=Math.max(760,W*0.78)+"px";
+ svg.setAttribute('aria-label',s.title);
+ let g='';
+ // zones
+ (s.zones||[]).forEach(z=>g+=`<text class="zl" x="${z[0]}" y="26" text-anchor="middle">${esc(z[1])}</text>`);
+ // edges first
+ s.edges.forEach(e=>{
+  const a=byId[e[0]],b=byId[e[1]];if(!a||!b)return;
+  const as=e[4]||"r",bs=e[5]||"l",curve=e[6]||0;
+  const [x1,y1]=anchor(a,as),[x2,y2]=anchor(b,bs);
+  let d;
+  if(curve===2){ // CC->VC vertical-ish down the left of the hosts
+   const mx=x1; d=`M${x1},${y1} C${mx-26},${(y1+y2)/2} ${x2-26},${(y1+y2)/2} ${x2},${y2}`;
+  }else if(as==="r"&&bs==="l"){
+   const mid=(x1+x2)/2; d=`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
+  }else{d=`M${x1},${y1} L${x2},${y2}`;}
+  const cls=`edge e-${e[3]}${RM?'':' flow'}`;
+  g+=`<path class="${cls}" d="${d}"/>`;
+  if(e[2]){const lx=(x1+x2)/2,ly=(y1+y2)/2-6;g+=`<text class="elab bg" x="${lx}" y="${ly}" text-anchor="middle">${esc(e[2])}</text>`;}
+ });
+ // nodes
+ s.nodes.forEach(n=>{
+  const o=byId[n[0]];
+  if(o.k==="zl"){g+=`<text class="zl" x="${o.x}" y="${o.y+12}">${esc(o.t)}</text>`;return;}
+  if(o.k==="site"){g+=`<rect class="k-site" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="12"/>`;if(o.t)g+=`<text class="zl" x="${o.x+12}" y="${o.y+18}">${esc(o.t)}</text>`;return;}
+  const lines=[o.t,o.s].filter(Boolean);
+  const cy=o.y+o.h/2;
+  g+=`<g class="n k-${o.k}"><rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="9"/>`;
+  const subs=o.s?o.s.split("·").length>0?[o.s]:[]:[];
+  // title + optional 1-2 sub lines
+  const sArr=o.s?o.s.split("|"):[];
+  if(sArr.length>1){
+   g+=`<text class="t" x="${o.x+o.w/2}" y="${o.y+o.h/2-6}" text-anchor="middle">${esc(o.t)}</text>`;
+   g+=`<text class="s" x="${o.x+o.w/2}" y="${o.y+o.h/2+9}" text-anchor="middle">${esc(sArr[0])}</text>`;
+   g+=`<text class="s" x="${o.x+o.w/2}" y="${o.y+o.h/2+22}" text-anchor="middle">${esc(sArr[1])}</text>`;
+  }else if(o.s){
+   g+=`<text class="t" x="${o.x+o.w/2}" y="${cy-2}" text-anchor="middle">${esc(o.t)}</text>`;
+   g+=`<text class="s" x="${o.x+o.w/2}" y="${cy+12}" text-anchor="middle">${esc(o.s)}</text>`;
+  }else{
+   g+=`<text class="t" x="${o.x+o.w/2}" y="${cy+4}" text-anchor="middle">${esc(o.t)}</text>`;
+  }
+  g+=`</g>`;
+ });
+ svg.innerHTML=g;
+ // detail
+ const d=document.getElementById('detail');
+ d.innerHTML=`<h2>${esc(s.title)}</h2><div class="tagrow">${s.tags.map(t=>`<span class="tg">${esc(t)}</span>`).join('')}</div>`
+  +`<h3>How it works</h3><ul>${s.points.map(p=>`<li><span><b>${p[0]}.</b> ${p[1]}</span></li>`).join('')}</ul>`;
+}
+document.getElementById('buildtbl').innerHTML=BUILD.map(r=>`<tr><td data-l="Role"><b>${esc(r[0])}</b></td><td data-l="Qty" class="count">${esc(r[1])}</td><td data-l="Hardware">${esc(r[2])}</td><td data-l="Software">${esc(r[3])}</td><td data-l="Config">${esc(r[4])}</td></tr>`).join('');
+
+const tabs=document.getElementById('tabs');
+tabs.addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;[...tabs.children].forEach(x=>x.setAttribute('aria-pressed',x===b));draw(+b.dataset.s);});
+document.getElementById('theme').addEventListener('click',()=>{const r=document.documentElement,c=r.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');r.setAttribute('data-theme',c==='dark'?'light':'dark')});
+draw(0);
+}
+</script>
+</body>
+</html>

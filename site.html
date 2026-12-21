@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dvmhost — site manager</title>
+<meta name="claude:search" content="dvmhost site manager: a local web interface that runs on a DVM (Digital Voice Modem) site machine to manage that site's radio infrastructure. Shows box health gauges (CPU, temperature, disk, uptime), each dvmhost channel with live RSSI and BER meters, modem calibration sliders (Rx/Tx levels, DC offsets), the peer link to the FNE, systemd service control, a live log stream, the local config.yml editor, and system actions like reboot and update. Dark appliance admin UI; concept with simulated telemetry.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;
+ --bg:#0a0f14;--panel:#121820;--panel2:#1a212b;--panel3:#232c38;--edge:#273140;--ink:#e8eef4;--mute:#8793a3;
+ --acc:#38d6c6;--accink:#032420;--info:#5aa2ff;--warn:#ffb020;--bad:#ff5d6c;--good:#38d6c6;--amber:#ffcf4d;
+ --p25:#38d6c6;--dmr:#5aa2ff;--nxdn:#c29bf0;--fm:#ffb020;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;font-weight:600;line-height:1.12}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+::selection{background:var(--acc);color:var(--accink)}
+.app{display:grid;grid-template-columns:auto 1fr;min-height:100vh}
+.side{width:216px;background:var(--panel);border-right:1px solid var(--edge);position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+.brand{padding:15px 15px 13px;border-bottom:1px solid var(--edge);display:flex;gap:10px;align-items:center}
+.logo{width:34px;height:34px;border-radius:9px;background:var(--acc);color:var(--accink);display:grid;place-items:center;font-weight:700;flex:none}
+.brand b{display:block;font-size:14.5px}.brand span{font-size:11px;color:var(--mute);font-family:"JetBrains Mono",monospace}
+nav{padding:7px;display:flex;flex-direction:column;gap:1px;overflow:auto}
+nav button{display:flex;gap:10px;align-items:center;padding:9px 11px;border-radius:7px;color:var(--mute);font-weight:500;font-size:13px;text-align:left;width:100%;position:relative}
+nav button svg{width:16px;height:16px;flex:none}
+nav button:hover{background:var(--panel2);color:var(--ink)}nav button.on{background:var(--panel2);color:var(--ink)}
+nav button.on::before{content:"";position:absolute;left:0;width:3px;height:18px;background:var(--acc);border-radius:0 3px 3px 0}
+nav .dotind{margin-left:auto;width:8px;height:8px;border-radius:50%}
+.side .foot{margin-top:auto;padding:10px 13px;border-top:1px solid var(--edge);display:flex;flex-direction:column;gap:7px}
+.side .foot a{background:var(--panel2);border:1px solid var(--edge);border-radius:6px;padding:7px 9px;font-size:11.5px;text-align:center;text-decoration:none;color:var(--ink);font-weight:600}
+.main{min-width:0;display:flex;flex-direction:column}
+.top{display:flex;gap:12px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--edge);position:sticky;top:0;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(8px);z-index:8}
+.menub{display:none;width:36px;height:36px;border:1px solid var(--edge);border-radius:7px;place-items:center}
+.top h1{font-size:17px}.top .sub{font-size:12px;color:var(--mute);font-family:"JetBrains Mono",monospace}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;padding:5px 11px;border-radius:20px;background:var(--panel);border:1px solid var(--edge)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 0 var(--acc);animation:pulse 2.2s infinite}
+.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 60%,transparent)}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.content{padding:20px;max-width:1200px;width:100%}
+.note{background:color-mix(in srgb,var(--warn) 11%,var(--panel));border:1px solid color-mix(in srgb,var(--warn) 36%,var(--edge));border-radius:9px;padding:9px 13px;font-size:12px;margin-bottom:16px}
+.note b{color:var(--warn)}.note.info{background:color-mix(in srgb,var(--info) 10%,var(--panel));border-color:color-mix(in srgb,var(--info) 34%,var(--edge))}.note.info b{color:var(--info)}
+.gauges{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:13px;margin-bottom:16px}
+.gauge{background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:14px;text-align:center}
+.gauge svg{width:100%;max-width:120px;height:auto;display:block;margin:0 auto}
+.gauge .lab{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.03em;font-weight:600;margin-top:4px}
+.gauge .sub{font-size:11px;color:var(--mute);margin-top:2px;font-family:"JetBrains Mono",monospace}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden;margin-bottom:16px}
+.card>h3{font-size:13.5px;padding:12px 15px;border-bottom:1px solid var(--edge);display:flex;align-items:center;gap:9px;justify-content:space-between}
+.card>h3 .r{font-size:11.5px;color:var(--mute);font-weight:500;display:flex;gap:8px;align-items:center}
+.pad{padding:15px}.cbody{padding:4px 0}
+.grid2{display:grid;grid-template-columns:1fr;gap:16px}@media(min-width:960px){.grid2{grid-template-columns:1fr 1fr}}
+.chgrid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:760px){.chgrid{grid-template-columns:1fr 1fr}}
+.chcard{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+.chcard.tx{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.chh{display:flex;align-items:center;gap:9px;padding:12px 15px;border-bottom:1px solid var(--edge)}
+.chh b{font-size:14px}.chh .sp{flex:1}
+.mode{font-size:10px;font-weight:700;padding:3px 7px;border-radius:5px}
+.m-P25{background:color-mix(in srgb,var(--p25) 20%,transparent);color:var(--p25)}.m-DMR{background:color-mix(in srgb,var(--dmr) 20%,transparent);color:var(--dmr)}.m-FM{background:color-mix(in srgb,var(--fm) 20%,transparent);color:var(--fm)}
+.chstate{padding:10px 15px;min-height:42px;font-size:12.5px;border-bottom:1px solid var(--edge);display:flex;align-items:center;gap:8px}
+.chstate b{color:var(--acc)}.chstate.idle{color:var(--mute)}
+.meters{padding:11px 15px;display:flex;flex-direction:column;gap:10px}
+.meter .mt{display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px}.meter .mt span{color:var(--mute)}.meter .mt b{font-variant-numeric:tabular-nums}
+.bar{height:7px;border-radius:4px;background:var(--panel2);overflow:hidden}.bar i{display:block;height:100%;border-radius:4px;transition:width .5s}
+.bar i.good{background:var(--good)}.bar i.warn{background:var(--warn)}.bar i.bad{background:var(--bad)}
+.chact{display:flex;gap:7px;padding:11px 15px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:5px;background:var(--panel2);border:1px solid var(--edge);color:var(--mute)}
+.tag.ok{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,var(--edge))}.tag.warn{color:var(--warn)}.tag.bad{color:var(--bad)}.tag.info{color:var(--info)}
+.btn{background:var(--acc);color:var(--accink);border-radius:8px;padding:8px 13px;font-weight:600;font-size:13px}
+.btn.ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--edge)}.btn.sm{padding:5px 10px;font-size:12px}.btn.warn{background:var(--warn);color:#2a1a00}.btn.bad{background:none;color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 45%,var(--edge))}
+.kv{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--edge);font-size:13px}.kv:last-child{border:0}.kv .k{color:var(--mute)}.kv .v{font-family:"JetBrains Mono",monospace}
+.slider{margin-bottom:14px}.slider .sh{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px}.slider .sh b{font-family:"JetBrains Mono",monospace;color:var(--acc)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.svc{display:flex;align-items:center;gap:11px;padding:11px 15px;border-bottom:1px solid var(--edge)}.svc:last-child{border:0}
+.svc .st{width:9px;height:9px;border-radius:50%;flex:none}.svc .st.ok{background:var(--acc)}.svc .st.stop{background:var(--mute)}.svc .st.warn{background:var(--warn)}
+.svc .nm b{font-weight:600;display:block}.svc .nm span{font-size:11.5px;color:var(--mute);font-family:"JetBrains Mono",monospace}
+.svc .ac{margin-left:auto;display:flex;gap:6px}
+.log{font-family:"JetBrains Mono",monospace;font-size:12px;max-height:560px;overflow:auto}.logrow{display:flex;gap:11px;padding:6px 15px;border-bottom:1px solid var(--edge)}
+.logrow .lv{width:40px;font-weight:600;text-transform:uppercase;flex:none}.lv.I{color:var(--mute)}.lv.W{color:var(--warn)}.lv.E{color:var(--bad)}.lv.D{color:var(--info)}
+.tbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:11px 15px;border-bottom:1px solid var(--edge)}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:7px;overflow:hidden}.seg button{padding:6px 11px;font-size:12px;color:var(--mute)}.seg button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
+textarea{width:100%;background:#0a0e13;border:1px solid var(--edge);border-radius:8px;color:#cfe8dd;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:1.5;padding:12px;min-height:420px;resize:vertical}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;z-index:40;border:1px solid var(--edge)}.toast.on{opacity:1}
+.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:15}.backdrop.on{display:block}
+@media(max-width:820px){.side{position:fixed;z-index:20;transform:translateX(-100%);transition:transform .2s}.side.open{transform:none}.app{grid-template-columns:1fr}.menub{display:grid}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="side">
+    <div class="brand"><div class="logo">▤</div><div><b>dvmhost</b><span id="hostname">okc-dvmhost</span></div></div>
+    <nav id="nav"></nav>
+    <div class="foot"><a href="https://claude.ai/artifact/PMcSm7eGJV7hVzT6KRMC6F">↑ DVM Center (fleet)</a></div>
+  </aside>
+  <div class="backdrop" id="bd"></div>
+  <div class="main">
+    <div class="top">
+      <button class="menub" id="menub" aria-label="Menu"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <div><h1 id="ttl">Dashboard</h1><div class="sub" id="sub">OKC-Metro site · dvmhost R06A</div></div>
+      <div style="flex:1"></div>
+      <span class="pill" id="fnepill"><span class="dot"></span>FNE linked</span>
+      <span class="pill" id="clock">—</span>
+    </div>
+    <div class="content" id="content"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const rnd=a=>a[Math.random()*a.length|0];
+const now=()=>new Date(),hms=d=>d.toLocaleTimeString('en-US',{hour12:false});
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1500);}
+
+// ===== site state =====
+const S={
+ host:'okc-dvmhost',site:'OKC-Metro',ver:'R06A',uptimeS:347820,
+ box:{cpu:34,mem:41,disk:22,temp:48,load:'0.42 0.38 0.31'},
+ fne:{linked:true,address:'10.8.0.1',port:62031,peerId:'310210',ping:12,enc:true,vpn:'tailscale',vpnIp:'100.84.2.11'},
+ modem:{dev:'/dev/ttyUSB0',fw:'DVM-V1 4.08',proto:'uart',
+   rxLevel:50,txLevel:50,rxDCOffset:0,txDCOffset:0,p25TxLevel:50,dmrTxLevel:50,txInvert:false,rxInvert:false,pttInvert:false},
+ chans:[
+  {id:'cc',no:'Control',type:'cc',mode:'P25',freq:'851.0125',svc:'running',unit:'dvmhost@cc',rssi:-72,ber:0.2,state:'cc',call:null},
+  {id:'v1',no:'Voice 1',type:'vc',mode:'P25',freq:'851.2625',svc:'running',unit:'dvmhost@v1',rssi:-80,ber:0.0,state:'idle',call:null},
+  {id:'v2',no:'Voice 2',type:'vc',mode:'P25',freq:'851.5125',svc:'running',unit:'dvmhost@v2',rssi:-80,ber:0.0,state:'idle',call:null},
+ ],
+ svcs:[
+  {unit:'dvmfne-peer',desc:'FNE peer link',st:'ok'},
+  {unit:'dvmhost@cc',desc:'Control channel',st:'ok'},
+  {unit:'dvmhost@v1',desc:'Voice channel 1',st:'ok'},
+  {unit:'dvmhost@v2',desc:'Voice channel 2',st:'ok'},
+  {unit:'tailscaled',desc:'VPN to core',st:'ok'},
+  {unit:'nginx',desc:'this web UI',st:'ok'},
+ ],
+ logs:[],
+};
+const callers=[['K5ABC','3101001'],['W5XYZ','3101044'],['W5EMS','3101300'],['AA5OPS','3104400']];
+const tgs=['Metro Dispatch','Countywide','Tac 1','Fire / EMS'];
+function log(lv,msg){S.logs.unshift({lv,msg,t:now()});if(S.logs.length>300)S.logs.pop();}
+['dvmhost@cc started — P25 control channel','modem /dev/ttyUSB0 opened (DVM-V1 4.08)','peer 310210 registered with FNE 10.8.0.1','tailscale up — 100.84.2.11','iden_table.dat loaded (1 entry)'].forEach(m=>log('I',m));
+
+// ===== sim =====
+let simT;
+function tick(){
+ // box
+ S.box.cpu=clamp(S.box.cpu+(Math.random()*8-4),12,88);
+ S.box.temp=clamp(S.box.temp+(Math.random()*2-1),40,70);
+ S.fne.ping=clamp(S.fne.ping+(Math.random()*6-3),6,60)|0;
+ // channels RF jitter
+ S.chans.forEach(c=>{c.rssi=clamp(c.rssi+(Math.random()*4-2),-95,-55)|0;if(c.state==='rx')c.ber=clamp(c.ber+(Math.random()*0.6-0.3),0,4);});
+ // call lifecycle on a VC
+ S.chans.filter(c=>c.type==='vc'&&c.state==='rx').forEach(c=>{if(Math.random()<0.35){log('I',`call end TG ${c.call.tg} src ${c.call.rid} dur ${(2+Math.random()*5).toFixed(1)}s`);c.state='idle';c.call=null;c.ber=0;c.rssi=-80;}});
+ if(Math.random()<0.6){const c=S.chans.find(x=>x.type==='vc'&&x.state==='idle');if(c){const who=rnd(callers);c.state='rx';c.call={alias:who[0],rid:who[1],tg:rnd(tgs)};c.rssi=-62-(Math.random()*8|0);c.ber=Math.random()*0.8;log('I',`call start TG ${c.call.tg} src ${c.call.rid} @ ${c.no}`);}}
+ if(Math.random()<0.05)log('W',`modem ${S.modem.dev} jitter buffer adjust`);
+ S.uptimeS+=3;
+ refreshLive();
+}
+function startSim(){if(RM)return;clearInterval(simT);simT=setInterval(tick,3000);}
+const upStr=s=>{const d=s/86400|0,h=(s%86400)/3600|0,m=(s%3600)/60|0;return `${d}d ${h}h ${m}m`;};
+
+// ===== nav / router =====
+const NAV=[
+ ['dash','Dashboard','M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z'],
+ ['chans','Channels','M4 7h16M4 12h16M4 17h16'],
+ ['modem','Modem & RF','M12 2a4 4 0 014 4v5a4 4 0 01-8 0V6a4 4 0 014-4zM5 11a7 7 0 0014 0M12 18v3'],
+ ['net','Peer & network','M12 2l8 5v10l-8 5-8-5V7z'],
+ ['svcs','Services','M4 6h16M4 12h16M4 18h16'],
+ ['logs','Logs','M4 5h16M4 10h16M4 15h12'],
+ ['config','Config file','M7 8l-4 4 4 4M17 8l4 4-4 4M14 4l-4 16'],
+ ['system','System','M12 15a3 3 0 100-6 3 3 0 000 6zM19 12a7 7 0 00-.1-1l2-1.6-2-3.4-2.4 1a7 7 0 00-1.7-1L14.5 2h-5l-.3 2.4a7 7 0 00-1.7 1l-2.4-1-2 3.4L3.1 11a7 7 0 000 2l-2 1.6 2 3.4 2.4-1a7 7 0 001.7 1L9.5 22h5l.3-2.4a7 7 0 001.7-1l2.4 1 2-3.4-2-1.6a7 7 0 00.1-1z'],
+];
+let view='dash';
+function go(v){view=v;render();$('#side').classList.remove('open');$('#bd').classList.remove('on');window.scrollTo(0,0);}
+$('#nav').innerHTML=NAV.map(n=>`<button data-v="${n[0]}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${n[2].split('M').filter(Boolean).map(p=>`<path d="M${p}"/>`).join('')}</svg>${n[1]}<span class="dotind" data-di="${n[0]}"></span></button>`).join('');
+$('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v);});
+
+function render(){
+ const tt={dash:['Dashboard','site health'],chans:['Channels','per-channel RF & service'],modem:['Modem & RF','device & calibration'],net:['Peer & network','FNE link & VPN'],svcs:['Services','systemd units'],logs:['Logs','live journal'],config:['Config file','local config.yml'],system:['System','maintenance']}[view];
+ $('#ttl').textContent=tt[0];$('#sub').textContent=`${S.site} site · dvmhost ${S.ver} · ${tt[1]}`;
+ $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+ $('#content').innerHTML=({dash:vDash,chans:vChans,modem:vModem,net:vNet,svcs:vSvcs,logs:vLogs,config:vConfig,system:vSystem})[view]();
+}
+
+// ===== radial gauge =====
+function gauge(val,max,unit,label,sub,warn,bad){
+ const pct=clamp(val/max,0,1);const r=40,c=2*Math.PI*r,off=c*(1-pct*0.75);const col=val>=bad?'var(--bad)':val>=warn?'var(--warn)':'var(--acc)';
+ return `<div class="gauge"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--panel2)" stroke-width="9" stroke-dasharray="${c*0.75} ${c}" stroke-dashoffset="0" transform="rotate(135 50 50)" stroke-linecap="round"/><circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="9" stroke-dasharray="${c*0.75} ${c}" stroke-dashoffset="${off}" transform="rotate(135 50 50)" stroke-linecap="round"/><text x="50" y="48" text-anchor="middle" font-size="19" font-weight="700" fill="var(--ink)" font-family="JetBrains Mono">${Math.round(val)}</text><text x="50" y="63" text-anchor="middle" font-size="10" fill="var(--mute)">${unit}</text></svg><div class="lab">${label}</div><div class="sub">${sub}</div></div>`;
+}
+// horizontal meter
+function rfmeter(label,val,unit,lo,hi,invert){
+ // map val lo..hi to 0..100
+ let pct=clamp((val-lo)/(hi-lo),0,1)*100;
+ let q=invert?(100-pct):pct; // for BER invert
+ const cls=q>70?'good':q>35?'warn':'bad';
+ return `<div class="meter"><div class="mt"><span>${label}</span><b>${val}${unit}</b></div><div class="bar"><i class="${cls}" style="width:${pct}%"></i></div></div>`;
+}
+
+// ===== DASHBOARD =====
+function vDash(){
+ const rxNow=S.chans.filter(c=>c.state==='rx').length;
+ return `<div class="note info"><b>Local site manager.</b> This runs on <span class="mono">${S.host}</span> at the ${S.site} site — it manages this box's dvmhost channels, modem and services. The fleet-wide view lives in DVM Center.</div>
+ <div class="gauges">
+  ${gauge(S.box.cpu,100,'% cpu','Processor',S.box.load,60,85)}
+  ${gauge(S.box.temp,85,'°C','Temperature','SoC',60,75)}
+  ${gauge(S.box.mem,100,'% mem','Memory','3.2/8 GB',80,92)}
+  ${gauge(S.box.disk,100,'% disk','Storage','logs + build',80,92)}
+  <div class="gauge" style="display:flex;flex-direction:column;justify-content:center"><div style="font-size:22px;font-weight:700;font-family:'JetBrains Mono'">${upStr(S.uptimeS)}</div><div class="lab" style="margin-top:8px">Uptime</div><div class="sub">since last reboot</div></div>
+ </div>
+ <div class="grid2">
+  <div class="card"><h3>Channels <span class="r">${rxNow} active · ${S.chans.length} total</span></h3><div class="cbody" id="chsum">${S.chans.map(chRow).join('')}</div></div>
+  <div class="card"><h3>FNE peer link</h3><div class="pad">
+   <div class="kv"><span class="k">Status</span><span>${S.fne.linked?'<span class="tag ok">linked</span>':'<span class="tag bad">down</span>'}</span></div>
+   <div class="kv"><span class="k">FNE address</span><span class="v">${S.fne.address}:${S.fne.port}</span></div>
+   <div class="kv"><span class="k">This peer ID</span><span class="v">${S.fne.peerId}</span></div>
+   <div class="kv"><span class="k">Ping</span><span class="v">${S.fne.ping} ms</span></div>
+   <div class="kv"><span class="k">Network encryption</span><span>${S.fne.enc?'<span class="tag ok">AES-256</span>':'off'}</span></div>
+   <div class="kv"><span class="k">VPN</span><span class="v">${S.fne.vpn} · ${S.fne.vpnIp}</span></div>
+  </div></div>
+ </div>
+ <div class="card"><h3>Recent log <span class="r"><span class="dot"></span>live</span></h3><div class="log" id="dashlog" style="max-height:220px">${logRows(10)}</div></div>`;
+}
+function chRow(c){const rx=c.state==='rx';return `<div class="svc"><span class="st ${c.svc==='running'?(rx?'ok':'ok'):'stop'}" ${rx?'style="animation:pulse 1.2s infinite"':''}></span><div class="nm"><b>${esc(c.no)}</b><span>${c.mode} · ${c.freq} MHz · ${c.unit}</span></div><div style="margin-left:auto;text-align:right;font-size:11.5px;color:var(--mute)">${rx?`<b style="color:var(--acc)">● ${esc(c.call.alias)}</b><div>${esc(c.call.tg)}</div>`:`<b style="color:var(--ink)">${c.type==='cc'?'beaconing':'idle'}</b><div class="mono">${c.rssi} dBm</div>`}</div></div>`;}
+
+// ===== CHANNELS =====
+function vChans(){
+ return `<div class="chgrid">${S.chans.map(c=>{const rx=c.state==='rx';return `<div class="chcard ${rx?'tx':''}">
+   <div class="chh"><span class="mode m-${c.mode}">${c.mode}</span><b>${esc(c.no)}</b>${c.type==='cc'?'<span class="tag info">control</span>':''}<span class="sp"></span><span class="tag ${c.svc==='running'?'ok':'bad'}">${c.svc}</span></div>
+   <div class="chstate ${rx?'':'idle'}">${rx?`<span class="st ok" style="width:9px;height:9px;border-radius:50%;background:var(--acc);animation:pulse 1.2s infinite"></span> <span><b>${esc(c.call.alias)}</b> · ${c.call.rid} · ${esc(c.call.tg)}</span>`:(c.type==='cc'?'Beaconing control channel':'Idle — '+c.freq+' MHz')}</div>
+   <div class="meters">
+    ${rfmeter('RSSI',c.rssi,' dBm',-95,-55)}
+    ${rfmeter('BER',c.ber.toFixed(2),' %',0,5,true)}
+    ${rfmeter('Tx level',c.type==='cc'?S.modem.p25TxLevel:S.modem.p25TxLevel,' %',0,100)}
+   </div>
+   <div class="chact"><button class="btn ghost sm" data-chrestart="${c.id}">Restart ${c.unit}</button><button class="btn ghost sm" data-chreload="${c.id}">Reload</button><button class="btn ghost sm" data-chlog="${c.id}">Logs</button></div>
+  </div>`;}).join('')}</div>
+  <div class="note" style="margin-top:4px">RSSI and BER are live from the modem. A healthy P25 signal sits around −70 dBm with BER under ~1%. Each channel is its own <span class="mono">dvmhost@</span> service — restart or reload one without touching the others.</div>`;
+}
+
+// ===== MODEM =====
+function vModem(){
+ const m=S.modem;
+ return `<div class="grid2"><div>
+  <div class="card"><h3>Modem device</h3><div class="pad">
+   <div class="kv"><span class="k">Device</span><span class="v">${m.dev}</span></div>
+   <div class="kv"><span class="k">Firmware</span><span class="v">${m.fw}</span></div>
+   <div class="kv"><span class="k">Protocol</span><span class="v">${m.proto} @ 115200</span></div>
+   <div class="kv"><span class="k">State</span><span><span class="tag ok">open · streaming</span></span></div>
+   <div style="display:flex;gap:7px;margin-top:12px;flex-wrap:wrap"><button class="btn ghost sm" data-modemreset>Reset modem</button><button class="btn ghost sm" data-cwtest>Send CW ID</button><button class="btn ghost sm" data-caltest>Calibration test pattern</button></div>
+  </div></div>
+  <div class="card"><h3>Invert / flags</h3><div class="pad">
+   <label class="svc" style="padding:8px 0;border:0"><span class="nm"><b>RX invert</b></span><input type="checkbox" data-mb="rxInvert" ${m.rxInvert?'checked':''} style="margin-left:auto;accent-color:var(--acc)"></label>
+   <label class="svc" style="padding:8px 0;border:0"><span class="nm"><b>TX invert</b></span><input type="checkbox" data-mb="txInvert" ${m.txInvert?'checked':''} style="margin-left:auto;accent-color:var(--acc)"></label>
+   <label class="svc" style="padding:8px 0;border:0"><span class="nm"><b>PTT invert</b></span><input type="checkbox" data-mb="pttInvert" ${m.pttInvert?'checked':''} style="margin-left:auto;accent-color:var(--acc)"></label>
+  </div></div>
+ </div><div>
+  <div class="card"><h3>Calibration <span class="r">software-adjusted (DVM-V1)</span></h3><div class="pad">
+   ${slider('rxLevel','Rx level',m.rxLevel,0,100,'%')}
+   ${slider('txLevel','Tx level',m.txLevel,0,100,'%')}
+   ${slider('p25TxLevel','P25 Tx level',m.p25TxLevel,0,100,'%')}
+   ${slider('dmrTxLevel','DMR Tx level',m.dmrTxLevel,0,100,'%')}
+   ${slider('rxDCOffset','Rx DC offset',m.rxDCOffset,-128,127,'')}
+   ${slider('txDCOffset','Tx DC offset',m.txDCOffset,-128,127,'')}
+   <div style="display:flex;gap:7px;margin-top:4px"><button class="btn sm" data-calsave>Apply &amp; write to config</button><button class="btn ghost sm" data-calauto>Auto-calibrate</button></div>
+   <div class="note info" style="margin:12px 0 0"><b>Levels only.</b> The DVM-V1 has no trimpots — Rx/Tx are tuned here in software and written to the modem block of <span class="mono">config.yml</span>. Adjust against a service monitor or a known-good signal.</div>
+  </div></div>
+ </div></div>`;
+}
+function slider(key,label,val,min,max,unit){return `<div class="slider"><div class="sh"><span>${label}</span><b data-sv="${key}">${val}${unit}</b></div><input type="range" min="${min}" max="${max}" value="${val}" data-slider="${key}" data-unit="${unit}"></div>`;}
+
+// ===== NETWORK =====
+function vNet(){const f=S.fne;return `<div class="grid2"><div><div class="card"><h3>FNE peer link</h3><div class="pad">
+  <div class="kv"><span class="k">Status</span><span>${f.linked?'<span class="tag ok">linked</span>':'<span class="tag bad">down</span>'}</span></div>
+  <div class="kv"><span class="k">FNE address</span><span class="v">${f.address}:${f.port}</span></div>
+  <div class="kv"><span class="k">Metadata port</span><span class="v">${f.port+1}</span></div>
+  <div class="kv"><span class="k">This peer ID</span><span class="v">${f.peerId}</span></div>
+  <div class="kv"><span class="k">Ping</span><span class="v">${f.ping} ms</span></div>
+  <div class="kv"><span class="k">Net encryption</span><span>${f.enc?'<span class="tag ok">AES-256 PSK</span>':'off'}</span></div>
+  <div style="display:flex;gap:7px;margin-top:12px"><button class="btn ghost sm" data-reconnect>Reconnect to FNE</button></div>
+ </div></div></div>
+ <div><div class="card"><h3>VPN &amp; interfaces</h3><div class="pad">
+  <div class="kv"><span class="k">VPN</span><span><span class="tag ok">${f.vpn} up</span></span></div>
+  <div class="kv"><span class="k">Overlay IP</span><span class="v">${f.vpnIp}</span></div>
+  <div class="kv"><span class="k">LAN</span><span class="v">192.168.7.20 / eth0</span></div>
+  <div class="kv"><span class="k">To core</span><span class="v">via ${f.vpn} → ${f.address}</span></div>
+ </div></div>
+ <div class="card"><h3>Reachability</h3><div class="pad" style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--mute)">
+  <div>$ ping ${f.address} → <span style="color:var(--acc)">${f.ping} ms ok</span></div>
+  <div>$ nc -zu ${f.address} ${f.port} → <span style="color:var(--acc)">open (udp)</span></div>
+  <div>$ nc -zu ${f.address} ${f.port+1} → <span style="color:var(--acc)">open (udp)</span></div>
+ </div></div></div></div>`;}
+
+// ===== SERVICES =====
+function vSvcs(){return `<div class="card"><h3>systemd units</h3><div class="cbody">${S.svcs.map(s=>`<div class="svc"><span class="st ${s.st==='ok'?'ok':s.st==='warn'?'warn':'stop'}"></span><div class="nm"><b>${esc(s.desc)}</b><span>${esc(s.unit)}.service</span></div><div class="ac"><button class="btn ghost sm" data-svc="restart:${s.unit}">Restart</button><button class="btn ghost sm" data-svc="${s.st==='ok'?'stop':'start'}:${s.unit}">${s.st==='ok'?'Stop':'Start'}</button></div></div>`).join('')}</div></div>
+ <div class="note info"><b>Per-channel services.</b> Each channel runs as <span class="mono">dvmhost@&lt;name&gt;</span>, so you can bounce one channel without dropping the site. The FNE peer link and VPN are their own units.</div>`;}
+
+// ===== LOGS =====
+let logF='all';
+function vLogs(){return `<div class="card"><div class="tbar"><div class="seg" id="logf">${[['all','ALL'],['I','INFO'],['W','WARN'],['E','ERR']].map(f=>`<button data-f="${f[0]}" aria-pressed="${logF===f[0]}">${f[1]}</button>`).join('')}</div><div style="flex:1"></div><button class="btn ghost sm" data-clearlog>Clear</button><span class="r" style="color:var(--mute);font-size:12px;display:flex;align-items:center;gap:6px"><span class="dot"></span>journalctl -f</span></div><div class="log" id="logbody">${logRows(200)}</div></div>`;}
+const logRows=n=>S.logs.filter(l=>logF==='all'||l.lv===logF).slice(0,n).map(l=>`<div class="logrow"><span style="color:var(--mute)">${hms(l.t)}</span><span class="lv ${l.lv}">${l.lv}</span><span>${esc(l.msg)}</span></div>`).join('')||'<div class="pad" style="color:var(--mute)">No matching lines.</div>';
+
+// ===== CONFIG =====
+function vConfig(){const m=S.modem;const cfg=`# /opt/dvm/config.yml  (this site — ${S.host})
+network:
+    enable: true
+    id: ${S.fne.peerId}
+    address: ${S.fne.address}
+    port: ${S.fne.port}
+    encrypted: ${S.fne.enc}
+system:
+    identity: ${S.site}
+    modem:
+        protocol: { type: "uart", mode: "air", uart: { port: ${m.dev}, speed: 115200 } }
+        rxLevel: ${m.rxLevel}
+        txLevel: ${m.txLevel}
+        p25TxLevel: ${m.p25TxLevel}
+        dmrTxLevel: ${m.dmrTxLevel}
+        rxDCOffset: ${m.rxDCOffset}
+        txDCOffset: ${m.txDCOffset}
+        rxInvert: ${m.rxInvert}
+        txInvert: ${m.txInvert}
+        pttInvert: ${m.pttInvert}
+    iden_table: { file: /opt/dvm/iden_table.dat }`;
+ return `<div class="card"><h3>config.yml <span class="r"><button class="btn sm" data-cfgsave>Validate &amp; reload</button></span></h3><div class="pad"><textarea id="cfgtext" spellcheck="false">${esc(cfg)}</textarea></div></div>
+ <div class="note"><b>Live edit.</b> Saving validates the YAML and sends <span class="mono">SIGHUP</span> to the affected <span class="mono">dvmhost@</span> services (hot reload). Calibration changes from the Modem tab land in this same block.</div>`;}
+
+// ===== SYSTEM =====
+function vSystem(){return `<div class="grid2"><div><div class="card"><h3>Host</h3><div class="pad">
+  <div class="kv"><span class="k">Hostname</span><span class="v">${S.host}</span></div>
+  <div class="kv"><span class="k">dvmhost</span><span class="v">${S.ver}</span></div>
+  <div class="kv"><span class="k">Uptime</span><span class="v">${upStr(S.uptimeS)}</span></div>
+  <div class="kv"><span class="k">Time sync</span><span><span class="tag ok">NTP ok</span></span></div>
+ </div></div>
+ <div class="card"><h3>Software update</h3><div class="pad">
+  <div class="kv"><span class="k">Installed</span><span class="v">${S.ver}</span></div>
+  <div class="kv"><span class="k">Available</span><span class="v">R06B</span></div>
+  <div style="display:flex;gap:7px;margin-top:12px"><button class="btn warn sm" data-update>Pull &amp; rebuild dvmhost</button></div>
+  <div class="note info" style="margin:12px 0 0"><b>git pull + cmake.</b> Rebuilds from source and restarts channels one at a time so the site stays up.</div>
+ </div></div></div>
+ <div><div class="card"><h3>Maintenance</h3><div class="pad">
+  <div style="display:flex;flex-direction:column;gap:9px">
+   <button class="btn ghost sm" data-restartall>Restart all dvmhost channels</button>
+   <button class="btn ghost sm" data-synctime>Force NTP sync</button>
+   <button class="btn warn sm" data-reboot>Reboot box</button>
+   <button class="btn bad sm" data-shutdown>Shut down box</button>
+  </div>
+  <div class="note" style="margin:12px 0 0">Reboot/shutdown drops this site off the network until the box comes back. Other sites keep running.</div>
+ </div></div></div></div>`;}
+
+// ===== live refresh =====
+function refreshLive(){
+ $('#clock').textContent=hms(now());
+ const fp=$('#fnepill');if(fp){fp.querySelector('.dot').className='dot'+(S.fne.linked?'':' bad');fp.lastChild.textContent=S.fne.linked?'FNE linked':'FNE down';}
+ // nav indicators
+ $$('[data-di]').forEach(el=>{const v=el.dataset.di;let col='';if(v==='chans'&&S.chans.some(c=>c.state==='rx'))col='var(--acc)';if(v==='dash'&&S.box.temp>70)col='var(--warn)';el.style.background=col;});
+ if(view==='dash'){const a=$('#chsum');if(a)a.innerHTML=S.chans.map(chRow).join('');const l=$('#dashlog');if(l)l.innerHTML=logRows(10);
+  // update gauges by re-render (cheap enough, nothing focused on dash)
+  const g=$('.gauges');if(g&&!document.activeElement.closest('.gauges'))g.outerHTML=vDashGauges();}
+ else if(view==='chans')render();
+ else if(view==='logs'){const b=$('#logbody');if(b)b.innerHTML=logRows(200);}
+}
+function vDashGauges(){return `<div class="gauges">${gauge(S.box.cpu,100,'% cpu','Processor',S.box.load,60,85)}${gauge(S.box.temp,85,'°C','Temperature','SoC',60,75)}${gauge(S.box.mem,100,'% mem','Memory','3.2/8 GB',80,92)}${gauge(S.box.disk,100,'% disk','Storage','logs + build',80,92)}<div class="gauge" style="display:flex;flex-direction:column;justify-content:center"><div style="font-size:22px;font-weight:700;font-family:'JetBrains Mono'">${upStr(S.uptimeS)}</div><div class="lab" style="margin-top:8px">Uptime</div><div class="sub">since last reboot</div></div></div>`;}
+
+// ===== events =====
+$('#content').addEventListener('click',e=>{const t=e.target,d=t.dataset;
+ if(d.chrestart){log('W',`restarting ${S.chans.find(c=>c.id===d.chrestart).unit}.service`);toast('Channel restarting');return;}
+ if(d.chreload){log('I',`SIGHUP → ${S.chans.find(c=>c.id===d.chreload).unit} (config reload)`);toast('Reloaded');return;}
+ if(d.chlog){go('logs');return;}
+ if(d.svc){const [a,u]=d.svc.split(':');const s=S.svcs.find(x=>x.unit===u);if(a==='stop'){s.st='stop';log('W',`${u}.service stopped`);}else{s.st='ok';log('I',`${u}.service ${a==='start'?'started':'restarted'}`);}toast(`${u} ${a}`);render();return;}
+ if(d.modemreset){log('W','modem reset — reopening /dev/ttyUSB0');toast('Modem reset');return;}
+ if(d.cwtest){log('I','CW ID transmitted');toast('CW ID sent');return;}
+ if(d.caltest){log('I','calibration test pattern on air');toast('Test pattern TX');return;}
+ if(d.calsave){log('I','modem levels written to config.yml; SIGHUP sent');toast('Calibration applied');return;}
+ if(d.calauto){S.modem.rxLevel=52;S.modem.txLevel=48;log('I','auto-calibrate: rxLevel=52 txLevel=48');toast('Auto-calibrated');render();return;}
+ if(d.reconnect){log('I','peer link reconnecting to FNE');toast('Reconnecting');return;}
+ if(d.cfgsave){log('I','config.yml validated OK; channels reloaded');toast('Config reloaded');return;}
+ if(d.clearlog){S.logs=[];render();return;}
+ if(d.update){if(confirm('Pull latest dvmhost and rebuild? Channels restart one at a time.')){log('W','git pull + cmake build started…');toast('Updating dvmhost');}return;}
+ if(d.restartall){log('W','restarting all dvmhost channels');toast('All channels restarting');return;}
+ if(d.synctime){log('I','NTP resync ok');toast('Time synced');return;}
+ if(d.reboot){if(confirm('Reboot '+S.host+'? This site drops off the network until it returns.'))toast('Reboot signal sent');return;}
+ if(d.shutdown){if(confirm('Shut down '+S.host+'? Someone has to power it back on physically.'))toast('Shutdown signal sent');return;}
+ if(t.closest('#logf')){const b=t.closest('button');if(b){logF=b.dataset.f;render();}return;}
+});
+$('#content').addEventListener('input',e=>{const t=e.target;
+ if(t.dataset.slider){const k=t.dataset.slider,u=t.dataset.unit;S.modem[k]=+t.value;const lab=document.querySelector(`[data-sv="${k}"]`);if(lab)lab.textContent=t.value+u;}
+ if(t.dataset.mb){S.modem[t.dataset.mb]=t.checked;}
+});
+$('#menub').addEventListener('click',()=>{$('#side').classList.toggle('open');$('#bd').classList.toggle('on');});
+$('#bd').addEventListener('click',()=>{$('#side').classList.remove('open');$('#bd').classList.remove('on');});
+$('#clock').textContent=hms(now());
+render();startSim();
+}
+</script>
+</body>
+</html>
