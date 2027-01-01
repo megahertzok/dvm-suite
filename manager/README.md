@@ -9,11 +9,13 @@ Tested against the real `dvmfne` and `dvmhost` (commit a5ccc51) with a simulated
 Use a Pi 4 or newer with 64-bit Raspberry Pi OS.
 
 ```bash
-git clone https://github.com/megahertzok/dvm-suite
+git clone -b dvm-manager https://github.com/megahertzok/dvm-suite
 cd dvm-suite/manager
 sudo ./install.sh --uart
 sudo reboot
 ```
+
+The repo is private, so git asks for a GitHub sign-in. Use a read-only access token as the password, not your GitHub password. Drop `-b dvm-manager` once this is merged.
 
 Building DVM is the slow part. At the end it prints an address and a setup code. Open the address, accept the certificate warning, and pick a password.
 
