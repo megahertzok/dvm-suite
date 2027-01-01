@@ -8,7 +8,7 @@ FIXES=2   # raise this when fixes/ changes, here and in dvmm/jobs.py
 HERE=$(cd "$(dirname "$0")" && pwd)
 ALL='dvmfne dvmhost dvmbridge dvmpatch'
 JOB=${1:-}; BIN=/opt/dvm/bin; WORK=/var/lib/dvm-build
-case $JOB in install|uart|reboot) ;; *) echo "unknown job" >&2; exit 2 ;; esac
+case $JOB in install|uart|reboot|firmware|check|manager) ;; *) echo "unknown job" >&2; exit 2 ;; esac
 install -d -m 755 /var/log/dvm-job
 exec > "/var/log/dvm-job/$JOB.log" 2>&1
 trap 'rc=$?; if [ $rc = 0 ]; then echo "JOB OK"; else echo "JOB FAILED ($rc)"; fi' EXIT
@@ -44,6 +44,64 @@ install_job() {
   for b in "${want[@]}"; do install -m 755 "$WORK/build/$b" "$BIN/$b.new"; mv -f "$BIN/$b.new" "$BIN/$b"; done
   echo "$DVM_COMMIT-$FIXES" > "$BIN/commit"
   say "Installed ${want[*]}"
+  if grep -qx '+restart' /etc/dvm/wanted; then
+    for b in "${want[@]}"; do
+      if systemctl is-active -q "$b"; then echo "Restarting $b"; systemctl restart "$b"; fi
+    done
+  fi
+}
+
+firmware_job() {
+  local do what port was='' rc=0
+  read -r do what port < /etc/dvm/wanted-firmware
+  if ! command -v stm32flash > /dev/null; then
+    say "Installing the flashing tool"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q; apt-get install -y -q stm32flash
+  fi
+  if systemctl is-active -q dvmhost; then was=1; say "Pausing dvmhost"; systemctl stop dvmhost; fi
+  python3 "$HERE/hat_flash.py" "$do" "$what" "$port" || rc=$?
+  if [ -n "$was" ]; then say "Starting dvmhost"; systemctl start dvmhost; fi
+  return "$rc"
+}
+
+# DVM Manager updates from the folder it was installed from. Git runs as that
+# folder's owner, so it uses the sign-in that person already set up.
+source_folder() {
+  SRC=$(cat /opt/dvm/source 2>/dev/null || true)
+  [ -n "$SRC" ] && [ -f "$SRC/install.sh" ] || { echo "The folder DVM Manager was installed from is gone. Clone the repo again and run its install.sh."; exit 1; }
+  OWNER=$(stat -c %U "$SRC")
+  [ "$OWNER" = root ] || id -nG "$OWNER" | grep -qwE 'sudo|wheel|admin' || { echo "$SRC belongs to $OWNER, who is not an administrator here."; exit 1; }
+}
+as_owner() {
+  if [ "$OWNER" = root ]; then env HOME=/root GIT_TERMINAL_PROMPT=0 "$@"; else sudo -H -u "$OWNER" env GIT_TERMINAL_PROMPT=0 "$@"; fi
+}
+fetch() {
+  as_owner git -C "$SRC" fetch -q || { echo "GitHub did not let it in. Run this once by hand, then try again:  cd $SRC && git pull"; exit 1; }
+}
+check_job() {
+  say "Looking for a newer DVM Manager"
+  source_folder; fetch
+  local have new dvm
+  have=$(cat /opt/dvm/manager/VERSION 2>/dev/null || true)
+  new=$(as_owner git -C "$SRC" rev-parse '@{u}')
+  dvm=$(git ls-remote "$DVM_REPO" HEAD 2>/dev/null | cut -f1 || true)
+  as_owner git -C "$SRC" log --format=%s "${have:-HEAD}..@{u}" -- . 2>/dev/null | head -20 > /var/log/dvm-job/changes || true
+  python3 - "$have" "$new" "$dvm" "$DVM_COMMIT" <<'PY'
+import json, sys, time
+have, new, dvm, ours = sys.argv[1:]
+ch = [l.strip()[:200] for l in open('/var/log/dvm-job/changes', errors='replace') if l.strip()]
+json.dump(dict(at=time.time(), new=new, update=bool(ch) or not have, changes=ch, upstream=bool(dvm and dvm != ours)), open('/var/log/dvm-job/updates.json', 'w'))
+print('%d change%s' % (len(ch), '' if len(ch) == 1 else 's') if ch else 'Up to date')
+PY
+}
+manager_job() {
+  say "Getting the newest DVM Manager"
+  source_folder; fetch
+  as_owner git -C "$SRC" merge -q --ff-only '@{u}' || { echo "Files in $SRC were changed by hand, so it did not touch them. Undo those changes, then try again."; exit 1; }
+  say "Installing it"
+  bash "$SRC/install.sh"
+  rm -f /var/log/dvm-job/updates.json
 }
 
 uart_job() {
@@ -65,5 +123,8 @@ uart_job() {
 case $JOB in
   install) install_job ;;
   uart) uart_job ;;
+  firmware) firmware_job ;;
+  check) check_job ;;
+  manager) manager_job ;;
   reboot) say "Rebooting"; systemctl --no-block reboot ;;
 esac

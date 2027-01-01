@@ -15,7 +15,10 @@
 set -euo pipefail
 
 main() {
-PORT=8443 LISTEN=0.0.0.0 BINARIES= JOIN=
+BINARIES= JOIN=
+# run again, it keeps the port and --local-only from last time
+was() { sed -n "s/^ExecStart=.*--$1 \([^ ]*\).*/\1/p" /etc/systemd/system/dvm-manager.service 2>/dev/null | head -1 || true; }
+PORT=$(was port) LISTEN=$(was listen); PORT=${PORT:-8443} LISTEN=${LISTEN:-0.0.0.0}
 HERE=${DVM_SRC:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)}
 die() { echo "Stopped: $*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
@@ -56,7 +59,13 @@ fi
 say "Installing DVM Manager"
 rm -rf /opt/dvm/manager.new
 install -d -m 755 /opt/dvm/manager.new
-cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/guides" "$HERE/fixes" "$HERE/dvm-job" "$HERE/install.sh" /opt/dvm/manager.new/
+cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/guides" "$HERE/fixes" "$HERE/firmware" "$HERE/hat_flash.py" "$HERE/dvm-job" "$HERE/install.sh" /opt/dvm/manager.new/
+# where it came from, so the Updates page can get the next version
+if command -v git >/dev/null && V=$(git -c safe.directory='*' -C "$HERE" rev-parse HEAD 2>/dev/null); then
+  echo "$V" > /opt/dvm/manager.new/VERSION
+  git -c safe.directory='*' -C "$HERE" log -1 --format=%cs > /opt/dvm/manager.new/VERSION_DATE
+  echo "$HERE" > /opt/dvm/source
+fi
 chown -R root:root /opt/dvm/manager.new
 chmod -R u=rwX,go=rX /opt/dvm/manager.new
 chmod 755 /opt/dvm/manager.new/dvm-job
@@ -64,13 +73,13 @@ rm -rf /opt/dvm/manager
 mv /opt/dvm/manager.new /opt/dvm/manager
 
 # The web page runs as dvm. This is everything it may do as root: start and stop
-# the DVM programs, and run the three fixed jobs in dvm-job.
+# the DVM programs, and run the fixed jobs in dvm-job.
 SUDO=$(mktemp)
 {
   printf 'dvm ALL=(root) NOPASSWD:'
   sep=' '
   for a in start stop restart; do for u in dvmfne dvmhost dvmbridge dvmpatch; do printf '%s/usr/bin/systemctl %s %s' "$sep" "$a" "$u"; sep=', '; done; done
-  for j in install uart reboot; do printf ', /usr/bin/systemctl start --no-block dvm-job@%s.service' "$j"; done
+  for j in install uart reboot firmware check manager; do printf ', /usr/bin/systemctl start --no-block dvm-job@%s.service' "$j"; done
   echo
 } > "$SUDO"
 visudo -cqf "$SUDO" || die "could not make a valid sudo rule"

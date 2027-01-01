@@ -26,6 +26,7 @@ systemctl status dvm-manager dvmfne dvmhost
 ls /opt/dvm/bin
 cat /opt/dvm/bin/commit
 tail -n 50 /var/log/dvm-job/install.log
+tail -n 50 /var/log/dvm-job/firmware.log
 sudo ls -la /etc/dvm
 ```
 

@@ -1,0 +1,10 @@
+{
+ "release": "2026-12-07",
+ "commit": "0b07d569390d210ca36e109efec2aaba2b9194af",
+ "built": "21:20:11 Dec  7 2026",
+ "source": "https://github.com/DVMProject/dvmfirmware-hs",
+ "boards": {
+  "MMDVM_HS_Hat": "af9c324842e76daf39eb0c012362f463238d3006c9301968c3849634b732b101",
+  "MMDVM_HS_Dual_Hat": "9fcb7887484e0128dc33f2ec5600383a396941cdd2ace0a76ef3c99e4d6753e3"
+ }
+}

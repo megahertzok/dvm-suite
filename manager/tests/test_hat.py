@@ -7,7 +7,7 @@ The board hands dvmhost a radio's data registration, the way an APX sends it
 before a rekey over IP, then checks that the answer is really put on the air.
 DVM as released logs "transmitting" on a simplex board and sends nothing.
 """
-import http.cookiejar, json, os, pty, select, subprocess, sys, tempfile, threading, time, tty, urllib.error, urllib.request
+import http.cookiejar, json, os, pty, random, subprocess, sys, tempfile, threading, time, tty, urllib.error, urllib.request
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 bindir, AIR, T, PORT, PW = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), tempfile.mkdtemp(), 18447, 'correct horse battery'
 
@@ -18,6 +18,24 @@ class Hat(threading.Thread):
         self.m, self.s = pty.openpty()
         tty.setraw(self.s)
         self.port, self.sent, self.config = os.ttyname(self.s), [], None
+        self.rx = self.tx = 0          # where the board really listens and sends
+        self.radio = None              # a keyed radio: its frequency as this board sees it
+        self.keyed, self.tx_log, self.p25 = False, [], False
+        threading.Thread(target=self.air, daemon=True).start()
+
+    def air(self):
+        """A radio sending the 1011 Hz pattern. Errors grow with distance from center, then nothing decodes."""
+        ldu = bytes.fromhex(open(here + '/tests/ldu1.hex').read())
+        while True:
+            time.sleep(0.18)
+            off = abs(self.rx - self.radio) if self.radio else 9999
+            if off > 1050 or not self.p25 or self.keyed:
+                continue
+            f, rate = bytearray(ldu), 0.002 + 0.10 * max(0, off - 450) / 600
+            for bit in range(120, len(f) * 8):
+                if random.random() < rate:
+                    f[bit // 8] ^= 0x80 >> bit % 8
+            self.hear(bytes(f))
 
     def say(self, cmd, body=b''):
         os.write(self.m, bytes([0xFE, 3 + len(body), cmd]) + body)
@@ -48,7 +66,12 @@ class Hat(threading.Thread):
                     self.sent.append(body[1:])
                 else:
                     if cmd == 0x02:
-                        self.config = body
+                        self.config, self.keyed, self.p25 = body, False, body[3] == 2
+                    elif cmd == 0x06:
+                        self.rx, self.tx = (int.from_bytes(body[i:i + 4], 'little') for i in (1, 5))
+                    elif cmd == 0x08:
+                        self.keyed = body[0] == 1
+                        self.tx_log.append((self.keyed, self.tx, self.config[3]))
                     self.say(0x70, bytes([cmd]))
 
     def hear(self, frame):
@@ -112,5 +135,39 @@ try:
     ok('the board was really given the answer to send', any('sap=20 llid=48207 out=1 type=4' in x for x in got), dict(frames=[len(f) for f in hat.sent], packets=got))
     print('     on the air: ' + '; '.join(got))
     ok('sent once, and the radio\'s own request is not repeated', len(got) == 1, got)
+
+    # ---- calibration -------------------------------------------------------
+    F, ERR = 450150000, 415            # this board hears 450.150 MHz at 450.150415
+    ok('a frequency the board cannot do is refused', 'outside' in api('cal/start', freq=770.0).get('error', ''))
+    ok('calibrate at a frequency I pick', api('cal/start', freq=450.025) == {} and until(lambda: api('cal/poll').get('ready')), api('cal/poll'))
+    ok('the board went there', until(lambda: hat.rx == 450025000), hat.rx)
+    api('cal/sweep'); time.sleep(3)
+    ok('it waits for a radio', api('cal/poll')['auto']['state'] == 'listening', api('cal/poll')['auto'])
+    hat.radio = 450025000 + ERR
+    t = time.time(); drop = [False]
+
+    def state():
+        a = api('cal/poll')['auto']
+        if a['state'] == 'measuring' and len(a['points']) > 6 and not drop[0]:
+            drop[0] = True; hat.radio = None       # lets go of the button partway
+        if a['state'] == 'again' and not hat.radio:
+            hat.radio = 450025000 + ERR
+        return a if a['state'] in ('done', 'failed', 'stopped') else None
+    a = until(state, 150)
+    ok('found the offset by itself, even when the radio let go partway', drop[0] and a and a['state'] == 'done' and abs(a['best'] - ERR) <= 60 and a['ber'] < 1, a)
+    print('     %+d Hz found, %+d Hz real, %.2f%% errors, %d s' % (a['best'], ERR, a['ber'], time.time() - t))
+    hat.radio = None
+    api('cal/tx', on=True, offset=300)
+    ok('transmits the test pattern at the offset', until(lambda: hat.keyed and hat.tx == 450025300), hat.tx_log)
+    api('cal/tx', on=True, offset=400)
+    ok('a new offset keeps it transmitting', until(lambda: hat.keyed and hat.tx == 450025400) and api('cal/poll')['tx'], hat.tx_log)
+    api('cal/tx', on=False)
+    ok('and stops', until(lambda: not hat.keyed) and not api('cal/poll')['tx'])
+    k = api('cal/keep', rx=a['best'], tx=a['best'])
+    api('cal/stop')
+    c = api('channel')
+    ok('saved to the channel, which has not moved', c['rxTuning'] == k['saved']['rxTuning'] and c['tx'] == 450.15 and abs(c['txTuning'] - ERR) <= 60, c)
+    ok('dvmhost is back with the new tuning', until(lambda: hat.rx == F + c['rxTuning'] and link(), 60), hat.rx)
+    print('hat ok')
 finally:
     p.terminate(); p.wait(20)

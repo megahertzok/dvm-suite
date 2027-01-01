@@ -30,7 +30,7 @@ The radio registers with the KMF first, then asks. Both show on **Rekeying** or 
 
 | You see | Do this |
 |---|---|
-| The radio says **reg failed** | It asked for an IP address and heard no answer. Check **System** for a newer DVM build, then check that the radio hears the board with the parrot. |
+| The radio says **reg failed** | It asked for an IP address and heard no answer. Check **Updates** for a newer DVM build, then check that the radio hears the board with the parrot. |
 | Used an IP address it was not given | Make the radio's address match the one under **Radios**. |
 | Asked over IP before registering | Check the KMF address and port in the codeplug. |
 | Did not ask for an answer | Check the OTAR profile. DVM stays quiet when a request says no reply is wanted. |

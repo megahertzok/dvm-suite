@@ -1,7 +1,7 @@
 """Installs DVM programs and prepares the machine, through the root jobs in dvm-job."""
-import os, shutil, subprocess, threading
+import json, os, re, shutil, subprocess, threading, time
 
-JOBS = ('install', 'uart', 'reboot')
+JOBS = ('install', 'uart', 'reboot', 'firmware', 'check', 'manager')
 PROGRAMS = {'fne': 'dvmfne', 'host': 'dvmhost', 'bridge': 'dvmbridge', 'patch': 'dvmpatch'}
 LOGS = '/var/log/dvm-job'
 COMMIT = 'a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c'      # keep the same as dvm-job
@@ -17,12 +17,15 @@ class Jobs:
     def installed(self):
         return [w for w, b in PROGRAMS.items() if os.access(os.path.join(self.bindir, b), os.X_OK)]
 
-    def start(self, job, want=()):
+    def start(self, job, want=(), restart=False):
         if job not in JOBS:
             raise ValueError('Unknown job.')
         if job == 'install':
             with open(os.path.join(self.confdir, 'wanted'), 'w') as f:
-                f.write(''.join(PROGRAMS[w] + '\n' for w in want))
+                f.write(''.join(PROGRAMS[w] + '\n' for w in want) + ('+restart\n' if restart else ''))
+        if job == 'firmware':
+            with open(os.path.join(self.confdir, 'wanted-firmware'), 'w') as f:
+                f.write(' '.join(want) + '\n')
         if self.mode == 'process':
             threading.Thread(target=self._pretend, args=(job, want), daemon=True).start()
             return
@@ -74,3 +77,44 @@ def machine():
     import glob
     return dict(model=model, pi='Raspberry Pi' in model, uart='dtoverlay=disable-bt' in boot and 'enable_uart=1' in boot,
                 reboot=os.path.exists('/run/dvm-needs-reboot'), ports=sorted(sum((glob.glob('/dev/' + p) for p in ('ttyAMA*', 'ttyACM*', 'ttyUSB*')), [])))
+
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SAVED = '/var/lib/dvm-firmware'
+
+
+def _read(path, default=''):
+    try:
+        return open(path, errors='replace').read().strip()
+    except OSError:
+        return default
+
+
+def _json(path):
+    try:
+        return json.loads(_read(path) or '{}')
+    except ValueError:
+        return {}
+
+
+def manager_version():
+    return dict(commit=_read(os.path.join(HERE, 'VERSION')), date=_read(os.path.join(HERE, 'VERSION_DATE')), source=_read('/opt/dvm/source'), check=_json(os.path.join(LOGS, 'updates.json')))
+
+
+def firmware():
+    """What can be put on a hat, what was saved from it, and what it said last."""
+    saved = []
+    if os.path.isdir(SAVED):
+        for f in sorted(os.listdir(SAVED), reverse=True):
+            if re.fullmatch(r'hat-\d{8}-\d{6}\.bin', f):
+                saved.append(dict(file=f, text=_read(os.path.join(SAVED, f[:-4] + '.txt'))))
+    return dict(_json(os.path.join(HERE, 'firmware', 'firmware.json')), saved=saved[:10], last=_json(os.path.join(SAVED, 'last.json')))
+
+
+def built(text):
+    """The build day in a board's own description, as 2022-03-11."""
+    m = re.search(r'\(build [\d:]+ (\w{3}) +(\d+) (\d{4})\)', text or '')
+    try:
+        return time.strftime('%Y-%m-%d', time.strptime(' '.join(m.groups()), '%b %d %Y')) if m else ''
+    except ValueError:
+        return ''

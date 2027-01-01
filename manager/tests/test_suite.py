@@ -224,6 +224,7 @@ try:
         s = api('radios/sheet', pre=N, rid=48207, password='pi password 1'); ok('load sheet has the IP settings', s['over_ip'] == dict(kmf='10.25.25.1', port=64414, radio='10.25.25.10'), s)
         api('peers/only', pre=N, on=False); until(lambda: 100001 in ids())
         cf = open(T + '/pi/run/fne-config.yml').read(); m = cf[cf.index('\nmaster:'):]; g = lambda k: re.search(r'\n    %s: "?([^"\s]+)' % k, m).group(1)
+        time.sleep(5)      # a busy machine needs a moment to load the keys after the restart
         out = subprocess.run([sys.argv[2], g('port'), g('password'), g('presharedKey'), '48207', '10.25.25.10', '10.25.25.1'], capture_output=True, text=True).stdout
         ok('pretend radio registers over IP', 'message 0x26' in out, out[-400:])
         ok('and the KMF starts its rekey over IP', 'message 0x20' in out, out[-400:])

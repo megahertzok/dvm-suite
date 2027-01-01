@@ -18,7 +18,7 @@ Someone sent you this file because they are installing, using or fixing DVM Mana
 |---|---|
 | Purpose | Web manager for DVMProject (`dvmhost`, `dvmfne`, `dvmbridge`, `dvmpatch`) |
 | Language | Python 3 standard library, plus `python3-cryptography`. One HTML page, no build step. |
-| DVM version | Pinned to commit `a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c` (2026-11-28), with one fix. See below. |
+| DVM version | Pinned to commit `a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c` (2026-11-28), with two fixes. See below. |
 | Target | 64-bit Raspberry Pi OS, Debian or Ubuntu, with systemd |
 | Web page | HTTPS on TCP 8443, self-signed certificate |
 | Runs as | User `dvm`, not root |
@@ -33,8 +33,8 @@ Someone sent you this file because they are installing, using or fixing DVM Mana
 | 4 | Name, frequency, NAC, serial port, accept the license | Diagnose shows circles, not a setup form |
 | 5 | Reboot, if it used a hat on a Pi | `/proc/cmdline` has no `console=serial0` or `console=ttyAMA0` |
 | 6 | Sign in again | Diagnose: Keys is not locked |
-| 7 | Identify the board | It says DVM firmware |
-| 8 | Key up a radio and tune | Error rate under 1% |
+| 7 | Identify the board. Flash it from **Updates** if it is old | It says DVM firmware, and **Updates** shows the hat up to date |
+| 8 | Channel, Calibrate | Error rate under 1% |
 | 9 | Add a voice key, then a radio, then load its UKEK by keyloader | Radios says Ready to rekey |
 | 10 | Request a rekey from the radio | Rekeying shows each step, ending in the new keys |
 
@@ -54,7 +54,9 @@ The guides in `guides/` cover each step in full.
 | `/run/dvm/fne-config.yml` | The working copy in memory. `dvmfne` reads this one. |
 | `/etc/dvm/history` | Last 15 versions of each file |
 | `/var/log/dvm` | DVM logs, and `unidentified.txt` |
-| `/var/log/dvm-job` | Install and serial port logs |
+| `/var/log/dvm-job` | Install, update, firmware and serial port logs |
+| `/var/lib/dvm-firmware` | Hat firmware saved before each flash |
+| `/opt/dvm/source` | The folder DVM Manager was installed from, which is where updates come from |
 
 ## Ports
 
@@ -112,6 +114,7 @@ All are in release 2026-11-28. The patches are in `fixes/`. When one changes, ra
 ## Not proven yet
 
 - A finished rekey on a real radio.
+- Flashing a real hat from the page, and guided calibration with a real radio. Both pass against pretend hardware (`tests/test_flash.py`, `tests/test_hat.py`).
 - V.24 stations, and rekeying through one.
 - An APX rekeying on a conventional channel with DVM's KMF. The code supports it. No report of it was found.
 
@@ -126,6 +129,9 @@ If a person gets one of these working, ask them to write it down here.
 | `dvmm/more.py` | Installs, linked machines, bridge, patch, calibration, feeds, deployment check |
 | `dvmm/hub.py` | The suite, and the line a joined machine keeps open to it |
 | `dvmm/control.py` | Every DVM command, as a table |
+| `dvmm/cal.py` | DVM's calibration mode, and the sweep that finds the receive offset |
+| `hat_flash.py` | Saves, writes and checks hat firmware. Runs as root from `dvm-job`. |
+| `firmware/` | Hat firmware built from dvmfirmware-hs by `tools/firmware.sh`. `firmware.json` holds the commit and checksums. |
 | `dvmm/events.py` | Reads DVM logs and follows each rekey |
 | `dvmm/diag.py` | The Diagnose checks |
 | `dvmm/feeds.py` | MQTT and syslog |

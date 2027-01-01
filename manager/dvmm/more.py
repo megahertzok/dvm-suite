@@ -21,13 +21,60 @@ def _num(h):
 
 
 class More:
+    cal_freq = None
     # ---- installing ----------------------------------------------------------
     def system_info(self):
         try:
             have = open(os.path.join(self.services.bindir, 'commit')).read().strip()
         except OSError:
             have = ''
-        return dict(jobs.machine(), update=bool(have and have != jobs.BUILD), release=jobs.RELEASE, installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
+        return dict(jobs.machine(), update=bool(have and have != jobs.BUILD), waiting=self.updates_waiting(have), release=jobs.RELEASE, installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
+
+    # ---- updates -----------------------------------------------------------------
+    def fw(self):
+        """The hat's firmware: what it runs, what is here, and whether this page can flash it."""
+        if 'host' not in self.roles():
+            return None
+        t = self.read_conf('host')
+        if yamlform.get(t, 'system.modem.protocol.type') == 'null' or yamlform.get(t, 'system.modem.protocol.mode') == 'dfsi':
+            return None
+        f, port = jobs.firmware(), str(yamlform.get(t, 'system.modem.protocol.uart.port'))
+        now = max(self.settings.get('fw') or {}, f.pop('last') or {}, key=lambda b: b.get('at', 0))
+        text, day = now.get('text', ''), jobs.built(now.get('text'))
+        state = {'dvm': 'old' if day and day < f.get('release', '') else 'ok', 'mmdvm': 'stock'}.get(now.get('kind'), 'unknown')
+        why = ''
+        if not jobs.machine()['pi'] or not re.fullmatch(r'/dev/(ttyAMA\d+|ttyS\d+|serial0)', port):
+            why = 'This page can flash a hat on a Raspberry Pi\'s pins. Boards on USB need their own steps.'
+        elif state == 'unknown':
+            why = 'Check the board first, so it gets the right firmware.'
+        elif '14.7456' not in text:
+            why = 'This firmware is for boards with a 14.7456 MHz oscillator, and this board does not say it has one.'
+        elif not re.search(r'MMDVM_HS_(Dual_)?Hat', text):
+            why = 'There is no firmware here for this board.'
+        return dict(f, text=text, kind=now.get('kind', ''), at=now.get('at'), day=day, state=state, why=why, dual='dual' in text.lower(), port=port)
+
+    def updates_waiting(self, have):
+        f = self.fw() or {}
+        return sum((bool(have and have != jobs.BUILD), bool(jobs.manager_version()['check'].get('update')), f.get('state') in ('old', 'stock') and not f.get('why')))
+
+    def updates(self):
+        s = self.system_info()
+        return dict(manager=jobs.manager_version(), dvm=dict(update=s['update'], release=s['release'], installed=s['installed']), firmware=self.fw())
+
+    def firmware_job(self, d):
+        f = self.fw()
+        if not f:
+            raise UserError('There is no hotspot board on this machine.')
+        if f['why'] and not (d.get('restore') and f['saved'] and f['state'] == 'unknown'):
+            raise UserError(f['why'])
+        if self.cal and self.cal.running():
+            self.cal.done = None      # the flash job brings dvmhost back
+            self.cal.stop()
+        if d.get('restore'):
+            if d['restore'] not in [x['file'] for x in f['saved']]:
+                raise UserError('That saved copy is not here.')
+            return self.job('firmware', ('restore', d['restore'], f['port']))
+        return self.job('firmware', ('flash', 'MMDVM_HS_Dual_Hat' if d.get('dual') else 'MMDVM_HS_Hat', f['port']))
 
     def brief(self):
         """What a joined machine tells its suite about itself. No secrets."""
@@ -112,18 +159,18 @@ class More:
         want = self.jobs.installed() if d.get('update') else [w for w in d.get('want') or [] if w in jobs.PROGRAMS]
         if not want:
             raise UserError('Pick something to install.')
-        self.job('install', want)
+        self.job('install', want, bool(d.get('update')))
         if d.get('plan'):
             self.settings['plan'] = {k: d['plan'].get(k) for k in ('board', 'fne')}
             self.save_settings()
 
-    def job(self, name, want=()):
+    def job(self, name, want=(), restart=False):
         if name not in jobs.JOBS:
             raise UserError('Unknown job.')
         if self.jobs.status(name)['running']:
             raise UserError('That is already running.')
         try:
-            self.jobs.start(name, want)
+            self.jobs.start(name, want, restart)
         except (RuntimeError, OSError, ValueError) as e:
             raise UserError('Could not start it: %s' % e)
 
@@ -354,7 +401,9 @@ class More:
             return dict(rows=list(self.events.unknown)[::-1])
 
     # ---- calibration ----------------------------------------------------------
-    def cal_start(self):
+    def cal_start(self, freq=None):
+        """freq in MHz calibrates there, both ways, whatever the channel is. Tuning
+        errors grow with frequency, so cal_keep scales the result to the channel."""
         with self.lock:
             if self.cal and self.cal.running():
                 return
@@ -364,15 +413,57 @@ class More:
                 self._try_service('host', 'stop')
             tmp = os.path.join(self.run, 'cal.yml')
             with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
-                f.write(self.read_conf('host'))
-            self.cal = cal.Cal(os.path.join(self.services.bindir, 'dvmhost'), tmp, self.conf)
+                text = self.read_conf('host')
+                self.cal_freq = None
+                if freq not in (None, ''):
+                    c = self.channel()
+                    if c['board'] == 'v24':
+                        raise UserError('A V.24 station is aligned with its own software.')
+                    _, iden = self._channel(text, dict(mode='bench', tx=freq, nac=str(c['nac'])))
+                    self.cal_freq = float(freq)
+                    iden_file = os.path.join(self.run, 'cal_iden.dat')
+                    with open(iden_file, 'w') as g:
+                        g.write(iden)
+                    text = yamlform.set_many(text, {'system.duplex': False, 'system.simplexSameFrequency': True, 'system.iden_table.file': iden_file})
+                f.write(text)
+            self.cal = cal.Cal(os.path.join(self.services.bindir, 'dvmhost'), tmp, self.conf, lambda: self._try_service('host', 'start'))
 
     def cal_poll(self):
         c = self.cal
         if not c:
-            return dict(running=False, text='', tx=False, why='')
+            return dict(running=False, text='', tx=False, why='', auto=None)
         c.seen = time.time()
-        return dict(running=c.running(), text=c.text[-8000:], tx=bool(c.tx_since), why=c.why)
+        return dict(running=c.running(), ready=c.ready, text=c.text[-8000:], tx=bool(c.tx_since), why=c.why, auto=c.auto, freq=self.cal_freq)
+
+    def _cal_on(self):
+        if not self.cal or not self.cal.running():
+            raise UserError('Calibration is not running.')
+        return self.cal
+
+    def cal_sweep(self, stop=False):
+        c = self._cal_on()
+        c.cancel() if stop else c.sweep()
+
+    def cal_tx(self, on, offset=None):
+        if offset is not None:
+            _int(offset, -20000, 20000, 'Transmit offset')
+        c = self._cal_on(); c.cancel()
+        try:
+            c.transmit(bool(on), offset)
+        except (ValueError, OSError) as e:
+            raise UserError(str(e))
+
+    def cal_keep(self, d):
+        """Save what calibration found, scaled from the frequency it was done on."""
+        c, ch = self.channel(), {}
+        for k, key, on in (('rx', 'rxTuning', c['rx']), ('tx', 'txTuning', c['tx'])):
+            if d.get(k) is not None:
+                v = _int(d[k], -20000, 20000, 'Offset') * (float(on) / self.cal_freq if self.cal_freq else 1)
+                ch['system.modem.hotspot.' + key] = int(round(v / 5) * 5)
+        if not ch:
+            raise UserError('There is nothing to save yet.')
+        self.write('config.yml', yamlform.set_many(self.read_conf('host'), ch))
+        return dict(saved={k.split('.')[-1]: v for k, v in ch.items()})
 
     def cal_send(self, keys):
         if not self.cal or not self.cal.running():
@@ -403,7 +494,6 @@ class More:
     def cal_stop(self):
         if self.cal:
             self.cal.stop()
-        self._try_service('host', 'start')
 
     # ---- feeds and access tokens ------------------------------------------------
     def feeds_get(self):

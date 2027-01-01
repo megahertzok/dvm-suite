@@ -755,7 +755,9 @@ class App(More):
             if was:
                 self._try_service('host', 'stop')
             try:
-                return dict(board.probe(port, speed), port=port)
+                b = dict(board.probe(port, speed), port=port)
+                self.settings['fw'] = dict(b, at=time.time()); self.save_settings()
+                return dict(b, old=(self.fw() or {}).get('state') == 'old')
             except OSError as e:
                 raise UserError('Could not open %s: %s.' % (port, e.strerror))
             finally:
