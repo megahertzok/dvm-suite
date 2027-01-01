@@ -187,6 +187,10 @@ def audit(app):
             add('warn', 'The FNE control port is open to the network. Keep it on 127.0.0.1.', 'settings')
         if g('master.encrypted') is False and app.settings.get('role') == 'fne':
             add('warn', 'The link between sites and this FNE is not encrypted.', 'network')
-        if g('vtun.enable'):
-            add('warn', 'The data tunnel is on. The FNE must run as root for that.', 'settings')
+        if g('master.kmf.enable') and bool(g('vtun.enable')) != bool(g('master.kmf.otarPort')):
+            add('warn', 'Rekeying over IP is only half on. Save it again on the Network page.', 'network')
+        if app.over_ip():
+            bare = [str(r['rid']) for r in app.radios_list() if r.get('canRekey') and not r['ip']]
+            if bare:
+                add('warn', 'No IP address for radio %s, so it cannot rekey over IP.' % ', '.join(bare[:5]), 'radios')
     return out

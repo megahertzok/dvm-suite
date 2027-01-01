@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Root jobs DVM Manager may start. The job name is the only input, and the sudo
+# rule allows only the names below. Progress goes to /var/log/dvm-job.
+set -euo pipefail
+DVM_REPO=https://github.com/DVMProject/dvmhost
+DVM_COMMIT=a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c   # release 2026-11-28
+ALL='dvmfne dvmhost dvmbridge dvmpatch'
+JOB=${1:-}; BIN=/opt/dvm/bin; WORK=/var/lib/dvm-build
+case $JOB in install|uart|reboot) ;; *) echo "unknown job" >&2; exit 2 ;; esac
+install -d -m 755 /var/log/dvm-job
+exec > "/var/log/dvm-job/$JOB.log" 2>&1
+trap 'rc=$?; if [ $rc = 0 ]; then echo "JOB OK"; else echo "JOB FAILED ($rc)"; fi' EXIT
+say() { printf '\n==> %s\n' "$*"; }
+
+install_job() {
+  local want=() b
+  for b in $ALL; do if grep -qx "$b" /etc/dvm/wanted; then want+=("$b"); fi; done
+  [ ${#want[@]} -gt 0 ] || { echo "Nothing was picked."; exit 1; }
+  echo "Installing: ${want[*]}"
+  say "Installing build tools"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q
+  apt-get install -y -q git cmake g++ make libssl-dev zlib1g-dev
+  say "Downloading DVM from GitHub"
+  install -d -m 755 "$WORK"
+  [ -d "$WORK/dvmhost/.git" ] || { rm -rf "$WORK/dvmhost"; git clone -q "$DVM_REPO" "$WORK/dvmhost"; }
+  git -C "$WORK/dvmhost" cat-file -e "$DVM_COMMIT^{commit}" 2>/dev/null || git -C "$WORK/dvmhost" fetch -q origin
+  git -C "$WORK/dvmhost" checkout -qf "$DVM_COMMIT"
+  # DVM bug: answering a radio's IP data trips this check and stops the FNE, in
+  # release builds too. The code below it already handles the case.
+  sed -i '/^UInt8Array Assembler::assemble(/,/^}/{/assert(pduUserData != nullptr);/d}' "$WORK/dvmhost/src/common/p25/data/Assembler.cpp"
+  echo "Release $(git -C "$WORK/dvmhost" log -1 --format='%h, %cs')"
+  say "Building. This is the slow part."
+  # Keep one job per GB of memory so a small Pi does not run out.
+  local mem jobs; mem=$(awk '/MemAvailable/{print int($2/1000000)}' /proc/meminfo); jobs=$(nproc)
+  if [ "$mem" -lt "$jobs" ]; then jobs=$((mem > 0 ? mem : 1)); fi
+  cmake -S "$WORK/dvmhost" -B "$WORK/build" -DENABLE_TUI_SUPPORT=0 -DCMAKE_BUILD_TYPE=Release > /dev/null
+  cmake --build "$WORK/build" --target "${want[@]}" -j "$jobs" 2>&1 | grep --line-buffered -E '^\[ *[0-9]+%\]|[Ee]rror|\*\*\*'
+  for b in "${want[@]}"; do install -m 755 "$WORK/build/$b" "$BIN/$b.new"; mv -f "$BIN/$b.new" "$BIN/$b"; done
+  echo "$DVM_COMMIT" > "$BIN/commit"
+  say "Installed ${want[*]}"
+}
+
+uart_job() {
+  say "Freeing the Pi's serial port for the board"
+  local boot=/boot/firmware l; [ -f $boot/config.txt ] || boot=/boot
+  [ -f $boot/config.txt ] && [ -f $boot/cmdline.txt ] || { echo "This is not a Raspberry Pi."; exit 1; }
+  [ -f $boot/config.txt.before-dvm ] || cp $boot/config.txt $boot/config.txt.before-dvm
+  [ -f $boot/cmdline.txt.before-dvm ] || cp $boot/cmdline.txt $boot/cmdline.txt.before-dvm
+  for l in enable_uart=1 dtoverlay=disable-bt; do
+    grep -qx "$l" $boot/config.txt || printf '\n[all]\n%s\n' "$l" >> $boot/config.txt
+  done
+  sed -i -E 's/console=(serial0|ttyAMA0),[0-9]+ ?//g' $boot/cmdline.txt
+  systemctl disable --now hciuart.service bluetooth.service > /dev/null 2>&1 || true
+  systemctl mask serial-getty@ttyAMA0.service > /dev/null 2>&1 || true
+  touch /run/dvm-needs-reboot
+  echo "Done. It takes effect after a reboot."
+}
+
+case $JOB in
+  install) install_job ;;
+  uart) uart_job ;;
+  reboot) say "Rebooting"; systemctl --no-block reboot ;;
+esac

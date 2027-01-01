@@ -1,37 +1,39 @@
 #!/usr/bin/env bash
 # DVM Manager installer for Raspberry Pi OS, Debian and Ubuntu.
 #
-#   sudo ./install.sh --uart              Pi with a hotspot hat on the pins
-#   sudo ./install.sh --local-only        server: web page only through an SSH tunnel
+#   sudo ./install.sh
+#
+# This installs only the manager, which takes a minute. Open its page and it
+# installs the rest: the FNE, dvmhost, the bridge and the patch.
 #
 # Options:
-#   --uart            free the Pi's serial port for the hat (needs a reboot)
-#   --local-only      do not open the web page to the network
+#   --join CODE       join a DVM Suite, and run the rest of the setup from there
+#   --local-only      do not open the web page to the network (use an SSH tunnel)
 #   --port N          web page port (default 8443)
-#   --binaries DIR    use dvmfne and dvmhost already built for this machine
+#   --binaries DIR    use DVM programs already built for this machine
 # Safe to run again. It never touches your settings or keys.
 set -euo pipefail
 
-DVM_REPO=https://github.com/DVMProject/dvmhost
-DVM_COMMIT=a5ccc51
-UART=0 PORT=8443 LISTEN=0.0.0.0 BINARIES=
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+main() {
+PORT=8443 LISTEN=0.0.0.0 BINARIES= JOIN=
+HERE=${DVM_SRC:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)}
 die() { echo "Stopped: $*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
 
 while [ $# -gt 0 ]; do
   case $1 in
-    --uart) UART=1 ;;
+    --join) JOIN=${2:-}; shift ;;
     --local-only) LISTEN=127.0.0.1 ;;
     --port) PORT=${2:-}; shift ;;
     --binaries) BINARIES=${2:-}; shift ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$HERE/install.sh" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
   shift
 done
 [ "$(id -u)" = 0 ] || die "run it with sudo"
 [[ $PORT =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || die "the port must be 1024 to 65535"
+[[ $JOIN =~ ^[A-Za-z0-9._-]*$ ]] || die "that suite code is not valid"
 command -v apt-get >/dev/null || die "this needs a Debian-based system"
 command -v systemctl >/dev/null || die "this needs systemd"
 
@@ -42,46 +44,33 @@ apt-get install -y -q python3 python3-cryptography sudo ca-certificates
 
 say "Creating the dvm account and folders"
 id dvm >/dev/null 2>&1 || useradd --system --home-dir /etc/dvm --shell /usr/sbin/nologin dvm
-if getent group dialout >/dev/null; then usermod -aG dialout dvm; fi
+for g in dialout audio; do if getent group $g >/dev/null; then usermod -aG $g dvm; fi; done
 install -d -o dvm -g dvm -m 700 /etc/dvm /var/log/dvm
-install -d -m 755 /opt/dvm /opt/dvm/bin
-
+install -d -m 755 /opt/dvm /opt/dvm/bin /var/log/dvm-job
 if [ -n "$BINARIES" ]; then
-  for b in dvmfne dvmhost; do
-    [ -x "$BINARIES/$b" ] || die "$BINARIES/$b is missing"
-    install -m 755 "$BINARIES/$b" "/opt/dvm/bin/$b"
+  for b in dvmfne dvmhost dvmbridge dvmpatch; do
+    if [ -x "$BINARIES/$b" ]; then install -m 755 "$BINARIES/$b" "/opt/dvm/bin/$b"; fi
   done
-elif [ "$(cat /opt/dvm/bin/commit 2>/dev/null)" != "$DVM_COMMIT" ]; then
-  say "Building DVM from source. This is the slow part on a Pi."
-  apt-get install -y -q git cmake g++ make libssl-dev zlib1g-dev
-  SRC=$(mktemp -d /var/tmp/dvm-build.XXXXXX)
-  trap 'rm -rf "$SRC"' EXIT
-  git clone -q "$DVM_REPO" "$SRC/dvmhost"
-  git -C "$SRC/dvmhost" checkout -q "$DVM_COMMIT"
-  cmake -S "$SRC/dvmhost" -B "$SRC/build" -DENABLE_TUI_SUPPORT=0 -DCMAKE_BUILD_TYPE=Release >/dev/null
-  # about 1 GB of memory per compile job
-  mem=$(awk '/MemAvailable/{print int($2/1000000)}' /proc/meminfo); jobs=$(nproc)
-  [ "$mem" -lt "$jobs" ] && jobs=$((mem > 0 ? mem : 1))
-  cmake --build "$SRC/build" --target dvmfne dvmhost -j "$jobs"
-  for b in dvmfne dvmhost; do install -m 755 "$SRC/build/$b" "/opt/dvm/bin/$b"; done
-  echo "$DVM_COMMIT" > /opt/dvm/bin/commit
 fi
 
 say "Installing DVM Manager"
 rm -rf /opt/dvm/manager.new
 install -d -m 755 /opt/dvm/manager.new
-cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" /opt/dvm/manager.new/
+cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/dvm-job" "$HERE/install.sh" /opt/dvm/manager.new/
 chown -R root:root /opt/dvm/manager.new
 chmod -R u=rwX,go=rX /opt/dvm/manager.new
+chmod 755 /opt/dvm/manager.new/dvm-job
 rm -rf /opt/dvm/manager
 mv /opt/dvm/manager.new /opt/dvm/manager
 
-# The web page runs as dvm, and may only start and stop these two programs.
+# The web page runs as dvm. This is everything it may do as root: start and stop
+# the DVM programs, and run the three fixed jobs in dvm-job.
 SUDO=$(mktemp)
 {
   printf 'dvm ALL=(root) NOPASSWD:'
   sep=' '
-  for a in start stop restart; do for u in dvmfne dvmhost; do printf '%s/usr/bin/systemctl %s %s' "$sep" "$a" "$u"; sep=', '; done; done
+  for a in start stop restart; do for u in dvmfne dvmhost dvmbridge dvmpatch; do printf '%s/usr/bin/systemctl %s %s' "$sep" "$a" "$u"; sep=', '; done; done
+  for j in install uart reboot; do printf ', /usr/bin/systemctl start --no-block dvm-job@%s.service' "$j"; done
   echo
 } > "$SUDO"
 visudo -cqf "$SUDO" || die "could not make a valid sudo rule"
@@ -113,7 +102,16 @@ ProtectHome=yes
 WantedBy=multi-user.target
 UNIT
 
-unit() { # name, description, config
+cat > /etc/systemd/system/dvm-job@.service <<UNIT
+[Unit]
+Description=DVM Manager job: %i
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dvm/manager/dvm-job %i
+UNIT
+
+unit() { # name, description, config, extra lines
   cat > "/etc/systemd/system/$1.service" <<UNIT
 # Started by DVM Manager, not at boot by itself.
 [Unit]
@@ -125,7 +123,7 @@ ConditionPathExists=$3
 User=dvm
 Group=dvm
 WorkingDirectory=/etc/dvm
-ExecStart=/opt/dvm/bin/$1 -f -c $3
+ExecStart=/opt/dvm/bin/$1 -f ${5:-}-c $3
 StandardOutput=null
 Restart=on-failure
 RestartSec=5
@@ -135,10 +133,16 @@ ProtectHome=yes
 ProtectSystem=full
 ReadWritePaths=/etc/dvm /var/log/dvm
 NoNewPrivileges=yes
+${4:-}
 UNIT
 }
-unit dvmfne "DVM FNE (network core and KMF)" /run/dvm/fne-config.yml
-unit dvmhost "DVM host (hotspot or repeater)" /etc/dvm/config.yml
+# The FNE needs one network right, to make its tunnel for rekeying over IP. It does not run as root.
+unit dvmfne "DVM FNE (network core and KMF)" /run/dvm/fne-config.yml $'AmbientCapabilities=CAP_NET_ADMIN\nCapabilityBoundingSet=CAP_NET_ADMIN'
+unit dvmhost "DVM host (hotspot, repeater or V.24 station)" /etc/dvm/config.yml
+unit dvmbridge "DVM bridge (analog audio)" /etc/dvm/bridge-config.yml $'Environment=IN=0 OUT=0\nEnvironmentFile=-/etc/dvm/bridge.env' '-i ${IN} -o ${OUT} '
+unit dvmpatch "DVM patch (talkgroup patch)" /etc/dvm/patch-config.yml
+echo tun > /etc/modules-load.d/dvm.conf
+modprobe tun 2>/dev/null || true
 
 cat > /etc/cron.daily/dvm-logs <<'CRON'
 #!/bin/sh
@@ -146,20 +150,9 @@ find /var/log/dvm -type f -name '*.log' -mtime +14 -delete
 CRON
 chmod 755 /etc/cron.daily/dvm-logs
 
-REBOOT=0
-if [ "$UART" = 1 ]; then
-  say "Freeing the serial port for the hat"
-  BOOT=/boot/firmware; [ -f $BOOT/config.txt ] || BOOT=/boot
-  [ -f $BOOT/config.txt ] && [ -f $BOOT/cmdline.txt ] || die "--uart only works on a Raspberry Pi"
-  [ -f $BOOT/config.txt.before-dvm ] || cp $BOOT/config.txt $BOOT/config.txt.before-dvm
-  [ -f $BOOT/cmdline.txt.before-dvm ] || cp $BOOT/cmdline.txt $BOOT/cmdline.txt.before-dvm
-  for l in enable_uart=1 dtoverlay=disable-bt; do
-    grep -qx "$l" $BOOT/config.txt || printf '\n[all]\n%s\n' "$l" >> $BOOT/config.txt
-  done
-  sed -i -E 's/console=(serial0|ttyAMA0),[0-9]+ ?//g' $BOOT/cmdline.txt
-  systemctl disable --now hciuart.service bluetooth.service >/dev/null 2>&1 || true
-  systemctl mask serial-getty@ttyAMA0.service >/dev/null 2>&1 || true
-  REBOOT=1
+if [ -n "$JOIN" ]; then
+  (umask 077; echo "$JOIN" > /etc/dvm/suite-code)
+  chown dvm:dvm /etc/dvm/suite-code
 fi
 
 say "Starting"
@@ -170,8 +163,9 @@ for _ in $(seq 20); do [ -f /etc/dvm/setup-code ] || [ -f /etc/dvm/manager.json 
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
+if [ -n "$JOIN" ]; then echo "This machine is joining your DVM Suite. Go to its Machines page to finish."; echo; fi
 if [ "$LISTEN" = 127.0.0.1 ]; then
-  echo "On your own computer run:  ssh -L $PORT:127.0.0.1:$PORT you@this-server"
+  echo "On your own computer run:  ssh -L $PORT:127.0.0.1:$PORT you@this-machine"
   echo "Then open                  https://127.0.0.1:$PORT"
 else
   echo "Open  https://${IP:-this-machine}:$PORT"
@@ -180,4 +174,5 @@ echo "Your browser will warn about the certificate once. That is expected, becau
 if ! grep -q '"admin"' /etc/dvm/manager.json 2>/dev/null && [ -f /etc/dvm/setup-code ]; then
   echo "Setup code:  $(cat /etc/dvm/setup-code)"
 fi
-if [ $REBOOT = 1 ]; then echo "Reboot first, so the hat gets its serial port:  sudo reboot"; fi
+}
+main "$@"

@@ -1,0 +1,362 @@
+"""App features beyond the FNE, radios and keys: installs, linked machines, the
+bridge and patch, direct commands, calibration, feeds and access tokens."""
+import hashlib, os, re, secrets, subprocess, time
+from . import cal, control, jobs, yamlform
+from .base import HERE, UserError, _int, _text
+
+COLS = 12      # peer_list.dat: id, password, replica, alias, keys, inhibit, priority, jitter, frames, wait, phone, unit to unit
+UP = ('name', 'enable', 'masterAddress', 'masterPort', 'password', 'peerId', 'encrypted', 'presharedKey', 'latitude', 'longitude', 'location', 'nakFallOver',
+      'nakFallOverCount', 'packetDump', 'debug')
+HOST = r'[A-Za-z0-9.-]{1,253}'
+MODES = {1: 'dmr', 2: 'p25', 3: 'analog', 4: 'nxdn'}
+
+
+def _kid(v):
+    """DVM reads key IDs as hex text."""
+    return (_text(v, 'Key ID', r'[0-9A-Fa-f]{0,4}').upper().lstrip('0')) or ''
+
+
+def _num(h):
+    return int(h) if h.isdigit() else h or 1
+
+
+class More:
+    # ---- installing ----------------------------------------------------------
+    def system_info(self):
+        return dict(jobs.machine(), installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
+
+    def brief(self):
+        """What a joined machine tells its suite about itself. No secrets."""
+        return dict(name=self.settings.get('name') or os.uname().nodename, role=self.settings.get('role'), model=jobs.machine()['model'] or os.uname().machine,
+                    services={w: self.services.status(w)['running'] for w in self.roles() + self.extras()}, installed=self.jobs.installed(),
+                    locked=self.locked(), claimed='admin' in self.settings)
+
+    def extras(self):
+        return tuple(w for w in ('bridge', 'patch') if w in (self.settings.get('extras') or []))
+
+    def install(self, d):
+        want = [w for w in d.get('want') or [] if w in jobs.PROGRAMS]
+        if not want:
+            raise UserError('Pick something to install.')
+        self.job('install', want)
+        if d.get('plan'):
+            self.settings['plan'] = {k: d['plan'].get(k) for k in ('board', 'fne')}
+            self.save_settings()
+
+    def job(self, name, want=()):
+        if self.jobs.status(name)['running']:
+            raise UserError('That is already running.')
+        try:
+            self.jobs.start(name, want)
+        except (RuntimeError, OSError, ValueError) as e:
+            raise UserError('Could not start it: %s' % e)
+
+    # ---- machines that log in to this FNE --------------------------------------
+    def _peer_rows(self):
+        head, rows = [], []
+        for ln in open(self.p('peer_list.dat')):
+            if ln.startswith('#'):
+                head.append(ln.rstrip('\n'))
+            elif ln.strip():
+                c = (ln.strip().split(',') + [''] * COLS)[:COLS]
+                if c[0].isdigit():
+                    rows.append(c)
+        return head, rows
+
+    def _save_peers(self, head, rows):
+        rows.sort(key=lambda c: int(c[0]))
+        self.write('peer_list.dat', '\n'.join(head + [','.join(c) + ',' for c in rows]) + '\n')
+        self._reload('/reload-peers')
+
+    def _own_ids(self, which=('host', 'bridge', 'patch')):
+        return {yamlform.get(self.read_conf(w), 'network.id') for w in which if self.read_conf(w)}
+
+    def peers_get(self):
+        out = []
+        for c in self._peer_rows()[1]:
+            f = lambda i, d='0': (c[i] or d) == '1'
+            out.append(dict(peerId=int(c[0]), own_password=bool(c[1]), replica=f(2), alias=c[3], keys=f(4), inhibit=f(5), priority=f(6), jitter=f(7),
+                            jitterFrames=int(c[8] or 4), jitterWait=int(c[9] or 40000), phone=f(10), unitToUnit=f(11, '1')))
+        return dict(only=yamlform.get(self.read_conf('fne'), 'system.peer_acl.enable'), peers=out, upstream=self.upstream())
+
+    def peer_save(self, d):
+        pid = _int(d.get('peerId'), 1, 999999999, 'Site ID')
+        b = lambda k: '1' if d.get(k) else '0'
+        with self.lock:
+            head, rows = self._peer_rows()
+            old = next((c for c in rows if int(c[0]) == pid), None)
+            pw = '' if d.get('shared') else _text(d.get('password'), 'Password') or (old[1] if old else '')
+            row = [str(pid), pw, b('replica'), _text(d.get('alias'), 'Name'), b('keys'), b('inhibit'), b('priority'), b('jitter'),
+                   str(_int(d.get('jitterFrames', 4), 2, 8, 'Jitter frames')), str(_int(d.get('jitterWait', 40000), 10000, 200000, 'Jitter wait')), b('phone'), b('unitToUnit')]
+            self._save_peers(head, [c for c in rows if int(c[0]) != pid] + [row])
+
+    def peer_delete(self, pid):
+        if yamlform.get(self.read_conf('fne'), 'system.peer_acl.enable') and pid in self._own_ids():
+            raise UserError('That is this machine. Removing it would cut off its own radio side.')
+        with self.lock:
+            head, rows = self._peer_rows()
+            self._save_peers(head, [c for c in rows if int(c[0]) != pid])
+
+    def peer_only(self, on):
+        """Only listed machines may log in. Whatever is connected now is listed
+        first, so turning this on never cuts off a working site."""
+        if on:
+            with self.lock:
+                head, rows = self._peer_rows()
+                now = {p['peerId'] for p in self.live().get('peers') or []} | self._own_ids()
+                tools = self._own_ids(('bridge', 'patch'))
+                rows += [[str(p), '', '0', '', '1' if p in tools else '0', '1', '0', '0', '4', '40000', '0', '1'] for p in now - {int(c[0]) for c in rows}]
+                self._save_peers(head, rows)
+        self.write('fne-config.yml', yamlform.set_many(self.read_conf('fne'), {'system.peer_acl.enable': bool(on)}))
+        self._try_service('fne', 'restart')
+
+    # ---- FNEs this one links up to ----------------------------------------------
+    def _up_block(self):
+        L = self.read_conf('fne').split('\n')
+        a = next(i for i, l in enumerate(L) if re.match(r'peers:', l))
+        b = next((i for i in range(a + 1, len(L)) if re.match(r'[A-Za-z]', L[i])), len(L))
+        while b > a + 1 and (L[b - 1].startswith('#') or not L[b - 1].strip()):
+            b -= 1
+        return L, a, b
+
+    def upstream(self, private=False):
+        L, a, b = self._up_block()
+        out = []
+        for l in L[a + 1:b]:
+            m = re.match(r'\s+(- )?([A-Za-z]\w*):\s+(.*)$', l)
+            if m and m.group(1):
+                out.append({})
+            if m and out:
+                out[-1][m.group(2)] = yamlform._typed(yamlform._split_comment(m.group(3))[0])[0]
+        return out if private else [{k: v for k, v in p.items() if k not in ('password', 'presharedKey')} for p in out]
+
+    def upstream_save(self, d):
+        rows, i = self.upstream(True), d.get('index')
+        have = isinstance(i, int) and 0 <= i < len(rows)
+        if d.get('delete'):
+            if have:
+                del rows[i]
+        else:
+            new = dict(rows[i]) if have else dict(latitude=0.0, longitude=0.0, location='Anywhere', nakFallOver=False, nakFallOverCount=50, packetDump=False, debug=False)
+            new.update(name=_text(d.get('name'), 'Name', r'[A-Za-z0-9_-]{1,32}'), enable=bool(d.get('enable')), masterAddress=_text(d.get('masterAddress'), 'Address', HOST),
+                       masterPort=_int(d.get('masterPort'), 1, 65535, 'Port'), peerId=_int(d.get('peerId'), 1, 999999999, 'ID'), encrypted=bool(d.get('encrypted')))
+            if d.get('password'):
+                new['password'] = _text(d['password'], 'Password')
+            if d.get('presharedKey'):
+                new['presharedKey'] = _text(d['presharedKey'], 'Link key', r'[0-9A-Fa-f]{64}').upper()
+            if not new.get('password') or new['encrypted'] and not new.get('presharedKey'):
+                raise UserError('It needs a password' + (' and a 64 character link key.' if new['encrypted'] else '.'))
+            new.setdefault('presharedKey', '0' * 64)
+            rows[i:i + 1 if have else None] = [new] if have else []
+            if not have:
+                rows.append(new)
+        txt = lambda v: ('true' if v else 'false') if isinstance(v, bool) else str(v) if isinstance(v, (int, float)) else '"%s"' % v
+        body = []
+        for r in rows:
+            for n, k in enumerate(k for k in UP if k in r):
+                body.append(('    - ' if n == 0 else '      ') + k + ': ' + txt(r[k]))
+        L, a, b = self._up_block()
+        self.write('fne-config.yml', '\n'.join(L[:a] + (['peers:'] + body if rows else ['peers: []']) + L[b:]))
+        self._try_service('fne', 'restart')
+
+    # ---- bridge and patch -----------------------------------------------------
+    def _fne_login(self):
+        """How a helper program on this machine reaches the FNE."""
+        here = 'fne' in self.roles()
+        t, pre = self.read_conf('fne' if here else 'host'), 'master.' if here else 'network.'
+        g = lambda k: yamlform.get(t, pre + k)
+        return dict(address='127.0.0.1' if here else g('address'), port=g('port'), password=str(g('password')), psk=str(g('presharedKey')),
+                    kmf=str(yamlform.get(t, 'master.kmf.presharedKey')) if here else None)
+
+    def audio_devices(self):
+        if 'bridge' not in self.jobs.installed():
+            return dict(input=[], output=[])
+        r = subprocess.run([os.path.join(self.services.bindir, 'dvmbridge'), '-h'], capture_output=True, text=True, timeout=15)
+        out = {}
+        for k in ('Input', 'Output'):
+            m = re.search(r'Audio %s Devices:\n((?:\s+\d+: .*\n?)*)' % k, r.stdout + r.stderr)
+            out[k.lower()] = [l.split(': ', 1)[1].strip() for l in (m.group(1) if m else '').split('\n') if ': ' in l]
+        return out
+
+    def extra_get(self, w):
+        t = self.read_conf(w)
+        g = lambda k: yamlform.get(t, k) if t else None
+        on = w in self.extras()
+        out = dict(installed=w in self.jobs.installed(), on=on, service=self.services.status(w) if on else None)
+        if w == 'patch':
+            out.update({k: g('network.' + k) for k in ('sourceTGID', 'destinationTGID', 'twoWay')}, mode=MODES.get(g('system.digiMode'), 'p25'),
+                       srcKey=g('network.srcTek.tekKeyId') if g('network.srcTek.enable') else '', dstKey=g('network.dstTek.tekKeyId') if g('network.dstTek.enable') else '',
+                       reflector=bool(g('system.mmdvmP25Reflector')), gateway=bool(g('system.mmdvmDMRGateway')),
+                       gwAddress=g('network.mmdvmGatewayAddress') or '127.0.0.1', gwPort=g('network.mmdvmGatewayPort') or 42020)
+        else:
+            try:
+                env = dict(re.findall(r'^(IN|OUT)=(\d+)$', open(self.p('bridge.env')).read(), re.M))
+            except OSError:
+                env = {}
+            out.update(tg=g('network.destinationId'), source=g('network.sourceId'), mode=MODES.get(g('system.txMode'), 'p25') if t else 'p25',
+                       key=g('system.tek.tekKeyId') if g('system.tek.enable') else '', audio='card' if g('system.localAudio') else 'udp', usrp=bool(g('system.udpUsrp')),
+                       sendAddress=g('system.udpSendAddress') or '127.0.0.1', sendPort=g('system.udpSendPort') or 34001, recvPort=g('system.udpReceivePort') or 32001,
+                       rxGain=g('system.rxAudioGain') or 1.0, txGain=g('system.txAudioGain') or 1.0, devices=self.audio_devices(), inDev=int(env.get('IN', 0)), outDev=int(env.get('OUT', 0)))
+        return out
+
+    def extra_save(self, w, d):
+        if w not in ('bridge', 'patch'):
+            raise UserError('Unknown program.')
+        if d.get('off'):
+            if self.services.status(w)['running']:
+                self._try_service(w, 'stop')
+            self.settings['extras'] = [x for x in self.extras() if x != w]
+            return self.save_settings()
+        if w not in self.jobs.installed():
+            raise UserError('Install it first, on the System page.')
+        t = self.read_conf(w) or open(os.path.join(HERE, 'templates', w + '-config.example.yml')).read()
+        n, pid = self._fne_login(), 100901 if w == 'bridge' else 100902
+        ch = {'daemon': False, 'log.useSyslog': False, 'log.filePath': self.logs, 'log.fileRoot': w.upper(), 'log.displayLevel': 0, 'network.id': pid, 'network.address': n['address'],
+              'network.port': n['port'], 'network.password': n['password'], 'network.encrypted': True, 'network.presharedKey': n['psk'], 'system.identity': w.upper()}
+        if n['kmf']:
+            ch['network.kmfPresharedKey'] = n['kmf']
+        mode = {v: k for k, v in MODES.items()}.get(d.get('mode'))
+        if not mode or w == 'patch' and mode > 2:
+            raise UserError('Pick a mode.')
+        top = 16777215 if mode == 1 else 65535
+        if w == 'patch':
+            a, b = _int(d.get('sourceTGID'), 1, top, 'From talkgroup'), _int(d.get('destinationTGID'), 1, top, 'To talkgroup')
+            if a == b:
+                raise UserError('Pick two different talkgroups.')
+            if d.get('reflector') and mode != 2 or d.get('gateway') and mode != 1:
+                raise UserError('The MMDVM reflector is for P25 and the MMDVM gateway is for DMR.')
+            s, e = _kid(d.get('srcKey')), _kid(d.get('dstKey'))
+            secure = bool(s or e)
+            ch.update({'network.sourceTGID': a, 'network.destinationTGID': b, 'network.twoWay': bool(d.get('twoWay')), 'system.digiMode': mode,
+                       'network.srcTek.enable': bool(s), 'network.srcTek.tekKeyId': _num(s), 'network.dstTek.enable': bool(e), 'network.dstTek.tekKeyId': _num(e),
+                       'system.mmdvmP25Reflector': bool(d.get('reflector')), 'system.mmdvmDMRGateway': bool(d.get('gateway')),
+                       'network.mmdvmGatewayAddress': _text(d.get('gwAddress') or '127.0.0.1', 'Gateway address', HOST), 'network.mmdvmGatewayPort': _int(d.get('gwPort') or 42020, 1, 65535, 'Gateway port')})
+        else:
+            k, udp = _kid(d.get('key')), d.get('audio') != 'card'
+            secure = bool(k)
+            ch.update({'network.destinationId': _int(d.get('tg'), 1, top, 'Talkgroup'), 'network.sourceId': _int(d.get('source'), 1, 16777215, 'Radio ID'), 'system.txMode': mode,
+                       'system.tek.enable': secure, 'system.tek.tekKeyId': _num(k), 'system.localAudio': not udp, 'system.udpAudio': udp, 'system.udpUsrp': bool(d.get('usrp')),
+                       'system.udpSendAddress': _text(d.get('sendAddress') or '127.0.0.1', 'Send address', HOST), 'system.udpSendPort': _int(d.get('sendPort') or 34001, 1, 65535, 'Send port'),
+                       'system.udpReceivePort': _int(d.get('recvPort') or 32001, 1, 65535, 'Receive port'), 'system.rxAudioGain': float(d.get('rxGain') or 1), 'system.txAudioGain': float(d.get('txGain') or 1)})
+        if secure and not n['kmf']:
+            raise UserError('Encryption here needs the FNE on this same machine, because that is where the keys are.')
+        if w == 'bridge':
+            self.write('bridge.env', 'IN=%d\nOUT=%d\n' % (_int(d.get('inDev') or 0, 0, 99, 'Input'), _int(d.get('outDev') or 0, 0, 99, 'Output')), keep=False)
+        self.write(w + '-config.yml', yamlform.set_many(t, ch))
+        self.settings['extras'] = sorted(set(self.extras()) | {w})
+        self.save_settings()
+        if secure:
+            head, rows = self._peer_rows()
+            if not any(c[0] == str(pid) and c[4] == '1' for c in rows):
+                self._save_peers(head, [c for c in rows if c[0] != str(pid)] + [[str(pid), '', '0', w, '1', '0', '0', '0', '4', '40000', '0', '1']])
+        self._try_service(w, 'restart')
+
+    # ---- direct commands ------------------------------------------------------
+    def control_run(self, cid, vals, safe_only=False):
+        try:
+            side, method, paths, body = control.request(cid, vals or {})
+        except ValueError as e:
+            raise UserError(str(e))
+        if side not in self.roles():
+            raise UserError('That program does not run on this machine.')
+        if safe_only and control.BY[cid][8]:
+            raise UserError('This access token may not run that command.')
+        self.connect()
+        cli = self.fne if side == 'fne' else self.host
+        out = cli.get(paths[0]) if method == 'GET' else cli.put(paths[0], body)
+        for p in paths[1:]:
+            cli.get(p)
+        return dict(result={k: v for k, v in out.items() if k != 'status'})
+
+    def unknown(self):
+        with self.events.lock:
+            return dict(rows=list(self.events.unknown)[::-1])
+
+    # ---- calibration ----------------------------------------------------------
+    def cal_start(self):
+        with self.lock:
+            if self.cal and self.cal.running():
+                return
+            if 'host' not in self.roles():
+                raise UserError('There is no board on this machine.')
+            if self.services.status('host')['running']:
+                self._try_service('host', 'stop')
+            tmp = os.path.join(self.run, 'cal.yml')
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+                f.write(self.read_conf('host'))
+            self.cal = cal.Cal(os.path.join(self.services.bindir, 'dvmhost'), tmp, self.conf)
+
+    def cal_poll(self):
+        c = self.cal
+        if not c:
+            return dict(running=False, text='', tx=False, why='')
+        c.seen = time.time()
+        return dict(running=c.running(), text=c.text[-8000:], tx=bool(c.tx_since), why=c.why)
+
+    def cal_send(self, keys):
+        if not self.cal or not self.cal.running():
+            raise UserError('Calibration is not running.')
+        try:
+            self.cal.send(keys)
+        except (ValueError, OSError) as e:
+            raise UserError(str(e))
+        if keys in ('S', 's'):
+            time.sleep(0.8)
+            return dict(saved=self._cal_save())
+
+    def _cal_save(self):
+        """DVM saves by rewriting the file without its notes, so only the changed values are copied back."""
+        new = {i['path']: i.get('value') for i in yamlform.parse(open(os.path.join(self.run, 'cal.yml')).read()) if i['kind'] != 'section'}
+        t, ch = self.read_conf('host'), {}
+        for i in yamlform.parse(t):
+            p, v = i['path'], new.get(i['path'])
+            if i['kind'] == 'section' or v is None or not p.startswith('system.modem.') or p.startswith('system.modem.protocol.'):
+                continue
+            v = {'bool': lambda: str(v).lower() in ('true', '1'), 'int': lambda: int(float(v)), 'float': lambda: float(v)}.get(i['kind'], lambda: v)()
+            if v != i['value']:
+                ch[p] = v
+        if ch:
+            self.write('config.yml', yamlform.set_many(t, ch))
+        return ch
+
+    def cal_stop(self):
+        if self.cal:
+            self.cal.stop()
+        self._try_service('host', 'start')
+
+    # ---- feeds and access tokens ------------------------------------------------
+    def feeds_get(self):
+        c = self.settings.get('feeds') or {}
+        m = c.get('mqtt') or {}
+        return dict(mqtt=dict({k: v for k, v in m.items() if k != 'password'}, has_password=bool(m.get('password'))), syslog=c.get('syslog') or {}, state=self.feeds.state,
+                    tokens=[dict(id=k, name=v['name'], scope=v['scope'], added=v['added']) for k, v in (self.settings.get('tokens') or {}).items()])
+
+    def feeds_save(self, d):
+        m, s, old = d.get('mqtt') or {}, d.get('syslog') or {}, (self.settings.get('feeds') or {}).get('mqtt') or {}
+        for x, n in ((m, 'MQTT'), (s, 'syslog')):
+            if x.get('enable') and not x.get('host'):
+                raise UserError('The %s server needs an address.' % n)
+        addr = lambda v: _text(v, 'Address', r'[A-Za-z0-9.:-]{0,253}')
+        self.settings['feeds'] = dict(
+            mqtt=dict(enable=bool(m.get('enable')), host=addr(m.get('host')), port=_int(m.get('port') or 1883, 1, 65535, 'MQTT port'), tls=bool(m.get('tls')), user=_text(m.get('user'), 'User name'),
+                      password=str(m.get('password') or '') or old.get('password', ''), prefix=_text(m.get('prefix') or 'dvm', 'Topic', r'[A-Za-z0-9_/-]{1,64}')),
+            syslog=dict(enable=bool(s.get('enable')), host=addr(s.get('host')), port=_int(s.get('port') or 514, 1, 65535, 'Syslog port'), tcp=bool(s.get('tcp')), debug=bool(s.get('debug'))))
+        self.save_settings()
+        self.feeds.reset()
+
+    def token_add(self, d):
+        if d.get('scope') not in ('read', 'control'):
+            raise UserError('Pick what it may do.')
+        t = 'dvm_' + secrets.token_urlsafe(32)
+        self.settings.setdefault('tokens', {})[secrets.token_hex(4)] = dict(name=_text(d.get('name') or 'Token', 'Name'), scope=d['scope'], added=int(time.time()),
+                                                                          hash=hashlib.sha256(t.encode()).hexdigest())
+        self.save_settings()
+        return dict(token=t)
+
+    def token_scope(self, t):
+        h = hashlib.sha256(str(t).encode()).hexdigest()
+        return next((v['scope'] for v in (self.settings.get('tokens') or {}).values() if secrets.compare_digest(v['hash'], h)), None)
+
+    def token_delete(self, i):
+        (self.settings.get('tokens') or {}).pop(i, None)
+        self.save_settings()

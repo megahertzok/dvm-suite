@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """DVM Manager: web interface for dvmhost, dvmfne and its KMF."""
-import argparse, base64, datetime, hashlib, hmac, http.cookies, http.server, ipaddress, json, os, secrets, signal, socket, ssl, sys, threading, time, traceback
+import argparse, base64, datetime, hashlib, hmac, http.cookies, http.server, ipaddress, json, os, re, secrets, signal, socket, ssl, sys, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dvmm import control                     # noqa: E402
 from dvmm.app import App, UserError          # noqa: E402
+from dvmm.hub import Agent, Hub              # noqa: E402
 from dvmm.rest import RestError              # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'index.html')
@@ -20,11 +22,14 @@ def check_pw(pw, stored):
     return hmac.compare_digest(hash_pw(pw, stored.split('$')[0]), stored)
 
 
+CORE = None
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
-    app, secure, setup_code = None, True, ''
+    secure = True
     server_version, sys_version = 'DVMManager', ''
     protocol_version = 'HTTP/1.1'
-    timeout = 30
+    timeout = 60
 
     def log_message(self, *a):
         pass
@@ -40,13 +45,75 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def session(self):
+    def cookie(self):
         c = http.cookies.SimpleCookie()
         try:
             c.load(self.headers.get('Cookie') or '')
         except http.cookies.CookieError:
             return None
-        sid = c['dvm'].value if 'dvm' in c else None
+        return c['dvm'].value if 'dvm' in c else None
+
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if path == '/' or re.fullmatch(r'/n/[0-9a-f]{12}/', path):
+            return self.reply(200, open(STATIC, 'rb').read(), 'text/html; charset=utf-8')
+        m = re.fullmatch(r'/get/([A-Za-z0-9._-]{20,600})', path)
+        script = m and CORE.hub.on() and CORE.hub.script(m.group(1))
+        if script:
+            return self.reply(200, script, 'text/plain; charset=utf-8')
+        if path.startswith('/api/') and self.headers.get('Authorization'):
+            return self.serve(path, {})      # reports are easy to read with a token
+        self.reply(404, {'error': 'Not found'})
+
+    def do_POST(self):
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            n = -1
+        if n > 9_000_000 or n < 0:
+            self.close_connection = True
+            return self.reply(413, {'error': 'Too large.'})
+        raw = self.rfile.read(n)
+        # a custom header cannot be sent cross-site without permission
+        if self.headers.get('X-DVM') != '1' and not self.headers.get('Authorization'):
+            return self.reply(403, {'error': 'Bad request.'})
+        try:
+            d = json.loads(raw or b'{}')
+            assert isinstance(d, dict)
+        except (ValueError, AssertionError):
+            return self.reply(400, {'error': 'That request was not JSON.'})
+        self.serve(self.path, d)
+
+    def serve(self, path, d):
+        try:
+            ip, hub = self.client_address[0], CORE.hub
+            if path.startswith('/hub/') and hub.on():
+                out = dict(join=hub.join, poll=hub.poll, answer=hub.answer).get(path[5:], lambda d: None)(d)
+                return self.reply(200, out) if out is not None else self.reply(403, {'error': 'The suite does not know this machine. Join it again with a new code.'})
+            m = re.fullmatch(r'/n/([0-9a-f]{12})(/api/[a-z0-9/]+)', path)
+            if m:
+                sid = self.cookie()
+                if not CORE.valid(sid):
+                    return self.reply(401, {'error': 'Sign in to the suite first.', 'suite': True})
+                code, out = hub.forward(m.group(1), m.group(2), d, sid)
+                return self.reply(code, out)
+            auth = self.headers.get('Authorization') or ''
+            if auth:
+                code, out, new = CORE.token(path, d, auth[7:] if auth.startswith('Bearer ') else '', ip)
+            else:
+                code, out, new = CORE.handle(path, d, self.cookie(), ip)
+            self.reply(code, out, extra=[('Set-Cookie', 'dvm=%s; Path=/; HttpOnly; SameSite=Strict%s' % (new, '; Secure' if self.secure else ''))] if new else ())
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            pass
+
+
+class Core:
+    """Every request ends up here, from a browser, an access token or the suite."""
+
+    def __init__(self, app, setup_code):
+        self.app, self.setup_code, self.hub, self.agent = app, setup_code, Hub(app), Agent(app, self.handle)
+
+    def valid(self, sid):
         with LOCK:
             if sid in SESSIONS and SESSIONS[sid] > time.time():
                 SESSIONS[sid] = time.time() + LIFE
@@ -59,11 +126,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for k in [k for k, v in SESSIONS.items() if v < time.time()]:
                 del SESSIONS[k]
             SESSIONS[sid] = time.time() + LIFE
-        return ('Set-Cookie', 'dvm=%s; Path=/; HttpOnly; SameSite=Strict%s' % (sid, '; Secure' if self.secure else ''))
+        return sid
 
-    def guard(self, pw):
+    def guard(self, pw, ip):
         """Password check, slowed after repeated misses from one address."""
-        ip = self.client_address[0]
         with LOCK:
             n, until = FAILS.get(ip, (0, 0))
         if until > time.time():
@@ -77,64 +143,74 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not ok:
             raise UserError('Wrong password.')
 
-    def do_GET(self):
-        path = self.path.split('?')[0]
-        if path == '/':
-            return self.reply(200, open(STATIC, 'rb').read(), 'text/html; charset=utf-8')
-        self.reply(404, {'error': 'Not found'})
-
-    def do_POST(self):
+    def handle(self, path, d, sid, ip):
+        """(status, answer, new session or None)"""
         try:
-            n = int(self.headers.get('Content-Length') or 0)
-            if n > 6_000_000 or n < 0:
-                self.close_connection = True
-                return self.reply(413, {'error': 'Too large.'})
-            raw = self.rfile.read(n)
-            # a custom header cannot be sent cross-site without permission
-            if self.headers.get('X-DVM') != '1':
-                return self.reply(403, {'error': 'Bad request.'})
-            d = json.loads(raw or b'{}')
-            if not isinstance(d, dict):
-                raise ValueError
-            out = self.route(self.path, d)
-            extra = ()
-            if isinstance(out, tuple):
-                out, extra = out
-            self.reply(200, out if out is not None else {}, extra=extra)
+            out, new = self.route(path, d, self.valid(sid), ip)
+            return 200, out if out is not None else {}, new
         except (UserError, RestError) as e:
-            self.reply(400, {'error': str(e)})
+            return 400, {'error': str(e)}, None
         except PermissionError:
-            self.reply(401, {'error': 'Sign in first.'})
+            return 401, {'error': 'Sign in first.'}, None
         except (ValueError, KeyError, TypeError):
             traceback.print_exc()
-            self.reply(400, {'error': 'That request was missing something.'})
-        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
-            pass
+            return 400, {'error': 'That request was missing something.'}, None
         except Exception:
             traceback.print_exc()
-            self.reply(500, {'error': 'Something broke inside DVM Manager. Its service log has the details.'})
+            return 500, {'error': 'Something broke inside DVM Manager. Its service log has the details.'}, None
 
-    def route(self, path, d):
+    # what an access token may reach. Keys, settings and files never.
+    READ = {'overview', 'rekeys', 'log', 'radios', 'network', 'unknown', 'control', 'system'}
+    CONTROL = READ | {'control/run', 'radios/command'}
+
+    def token(self, path, d, tok, ip):
+        name = path[5:] if path.startswith('/api/') else ''
+        key = 'token ' + ip
+        with LOCK:
+            n, until = FAILS.get(key, (0, 0))
+        scope = self.app.token_scope(tok) if until < time.time() else None
+        if not scope:
+            with LOCK:
+                FAILS[key] = (n + 1, time.time() + (30 if n >= 9 else 0))
+            return 401, {'error': 'That access token is not valid.'}, None
+        if name not in (self.CONTROL if scope == 'control' else self.READ):
+            return 403, {'error': 'This access token may not do that.'}, None
+        if name == 'radios/command' and d.get('command') in ('inhibit', 'uninhibit'):
+            return 403, {'error': 'This access token may not do that.'}, None
+        if name == 'control/run':
+            return self.handle_as(lambda: self.app.control_run(d.get('id'), d.get('values'), safe_only=True))
+        return self.handle_as(lambda: self.route(path, d, 'token', ip)[0])
+
+    def handle_as(self, fn):
+        try:
+            return 200, fn() or {}, None
+        except (UserError, RestError) as e:
+            return 400, {'error': str(e)}, None
+        except (ValueError, KeyError, TypeError):
+            return 400, {'error': 'That request was missing something.'}, None
+
+    def route(self, path, d, sid, ip):
         a = self.app
         if path == '/api/hello':
-            return dict(claimed='admin' in a.settings, signedin=bool(self.session()), role=a.settings.get('role'), name=a.settings.get('name', ''), suite=a.settings.get('suite', '') if self.session() else '')
+            return dict(claimed='admin' in a.settings, signedin=bool(sid), role=a.settings.get('role'), name=a.settings.get('name', ''), suite=a.settings.get('suite', '') if sid else '',
+                        hub=self.hub.on() if sid else False, needcode=ip != 'suite'), None
         if path == '/api/claim':
             with LOCK:
                 if 'admin' in a.settings:
                     raise UserError('This machine already has a password.')
-                if not hmac.compare_digest(str(d.get('code', '')).strip().upper(), self.setup_code):
+                # joining with a one-time suite code already proved who is asking
+                if ip != 'suite' and not hmac.compare_digest(str(d.get('code', '')).strip().upper(), self.setup_code):
                     time.sleep(1)
                     raise UserError('Wrong setup code. The installer printed it at the end.')
                 if len(d.get('password', '')) < 10:
                     raise UserError('Use at least 10 characters.')
                 a.settings['admin'] = hash_pw(d['password']); a.save_settings()
             a.signed_in(d['password'])
-            return {}, [self.start_session()]
+            return {}, self.start_session()
         if path == '/api/login':
-            self.guard(d.get('password'))
+            self.guard(d.get('password'), ip)
             a.signed_in(d['password'])
-            return {}, [self.start_session()]
-        sid = self.session()
+            return {}, self.start_session()
         if not sid:
             raise PermissionError
         b64 = lambda k: base64.b64decode(d[k])
@@ -152,9 +228,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'files/version': lambda: dict(text=a.file_version(d['name'], d['version'])), 'service': lambda: a._try_service(d['which'], d['action']),
             'board': a.board_identify, 'suite': lambda: a.set_suite(d.get('url')),
             'host/debug': lambda: a.host_debug(bool(d.get('on'))),
+            'system': a.system_info, 'install': lambda: a.install(d), 'job': lambda: a.jobs.status(d['job']), 'job/start': lambda: a.job({'uart': 'uart', 'reboot': 'reboot'}[d['job']]),
+            'control': lambda: dict(commands=control.catalog(a.roles())), 'control/run': lambda: a.control_run(d.get('id'), d.get('values')), 'unknown': a.unknown,
+            'peers': a.peers_get, 'peers/save': lambda: a.peer_save(d), 'peers/delete': lambda: a.peer_delete(int(d['peerId'])), 'peers/only': lambda: a.peer_only(bool(d.get('on'))), 'upstream/save': lambda: a.upstream_save(d),
+            'extra': lambda: a.extra_get(d['which']), 'extra/save': lambda: a.extra_save(d['which'], d),
+            'cal/start': a.cal_start, 'cal/poll': a.cal_poll, 'cal/send': lambda: a.cal_send(str(d.get('keys', ''))), 'cal/stop': a.cal_stop,
+            'feeds': a.feeds_get, 'feeds/save': lambda: a.feeds_save(d), 'tokens/delete': lambda: a.token_delete(d['id']),
+            'hub': self.hub.list, 'hub/invite': lambda: self.invite(d), 'hub/remove': lambda: self.hub.remove(d['id']),
+            'link': lambda: dict(linked=bool(a.settings.get('suite_link')), url=(a.settings.get('suite_link') or {}).get('url', ''), state=self.agent.state, error=self.agent.error), 'link/leave': self.agent.unlink,
         }
         # these hand out or replace key material, so the password is asked again
         S = {
+            'hub/enable': lambda: self.hub_enable(bool(d.get('on'))), 'link/join': lambda: self.join(d.get('code') or ''), 'tokens/add': lambda: a.token_add(d),
             'radios/new': lambda: a.radio_new(d), 'radios/newkek': lambda: a.radio_newkek(int(d['rid'])), 'radios/sheet': lambda: a.load_sheet(int(d['rid'])),
             'keys/reveal': lambda: dict(key=a.key_get(d['kind'], d['index'])), 'keys/export': lambda: dict(file=base64.b64encode(a.key_export(d.get('filePassword'))).decode()),
             'keys/import': lambda: dict(count=a.key_import(b64('file'), d.get('filePassword') or '')), 'backup': lambda: dict(file=base64.b64encode(a.backup()).decode()),
@@ -164,13 +249,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if name == 'logout':
             with LOCK:
                 SESSIONS.pop(sid, None)
-            return {}
+            return {}, None
         if name in S:
-            self.guard(d.get('password'))
-            return S[name]()
+            self.guard(d.get('password'), ip)
+            return S[name](), None
         if name in R:
-            return R[name]()
+            return R[name](), None
         raise UserError('Unknown request.')
+
+    def hub_enable(self, on):
+        if on and not self.hub.pem:
+            raise UserError('The suite needs the encrypted page. This one runs without it.')
+        self.app.settings['hub'] = on; self.app.save_settings()
+
+    def invite(self, d):
+        if not self.hub.on():
+            raise UserError('Turn on the suite first.')
+        try:
+            return self.hub.invite(str(d.get('address') or '').strip(), self.port)
+        except ValueError as e:
+            raise UserError(str(e))
+
+    def join(self, code):
+        try:
+            self.agent.link(code.strip())
+        except ValueError as e:
+            raise UserError(str(e))
 
     def change_pw(self, d, sid):
         if len(d.get('new', '')) < 10:
@@ -223,14 +327,17 @@ def main():
     if o.http and o.listen not in ('127.0.0.1', '::1', 'localhost'):
         p.error('--http only works with --listen 127.0.0.1')
     os.umask(0o077)
-    Handler.app = app = App(o.conf, o.logs, o.bin, o.services, o.run)
+    global CORE
+    app = App(o.conf, o.logs, o.bin, o.services, o.run)
     Handler.secure = not o.http
-    code = app.p('setup-code')
+    code, setup = app.p('setup-code'), ''
     if 'admin' not in app.settings:
         if not os.path.exists(code):
             app.write('setup-code', secrets.token_hex(4).upper(), keep=False)
-        Handler.setup_code = open(code).read().strip()
-        print('Setup code: ' + Handler.setup_code, flush=True)
+        setup = open(code).read().strip()
+        print('Setup code: ' + setup, flush=True)
+    CORE = Core(app, setup)
+    CORE.port = o.port
     try:
         app.boot()
     except UserError as e:
@@ -241,8 +348,12 @@ def main():
         if not os.path.exists(cert):
             make_cert(cert)
         srv.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); srv.ctx.load_cert_chain(cert)
+        CORE.hub.pem = cert
+    CORE.agent.start()
 
     def bye(*_):
+        if app.cal:
+            app.cal.stop()
         app.services.stop_all(); os._exit(0)
     signal.signal(signal.SIGTERM, bye); signal.signal(signal.SIGINT, bye)
     print('DVM Manager on port %d' % o.port, flush=True)

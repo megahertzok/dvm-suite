@@ -47,9 +47,19 @@ OTAR = [
     (r'KMM NACK, RSI = (?P<rid>\d+).*?status = \$\w+ \((?P<why>.*?)\)', 'ack', 'fail', 'Radio refused: {why}', 'Compare the UKEK check values, then try again.'),
     (r'NAK \(Negative Acknowledge\), llId = (?P<rid>\d+).*?status = \$\w+ \((?P<why>.*?)\)', 'ack', 'fail', 'Radio refused: {why}', 'Compare the UKEK check values, then try again.'),
     (r'UNABLE_TO_DECRYPT.*llId = (?P<rid>\d+)', 'ack', 'fail', 'Radio could not decrypt the message', 'The radio is missing a key the KMF used. Compare check values.'),
+    (r'rejecting unregistered DLI RSI = (?P<rid>\d+)', 'register', 'fail', 'Radio asked over IP before registering',
+     'The radio should register with the KMF first. Check the KMF IP address and port in its OTAR profile.'),
+    (r'Response Kind 1 request, no OTAR response sent, llId = (?P<rid>\d+)', 'request', 'fail', 'Radio did not ask for an answer',
+     'DVM stays quiet when a request says no reply is wanted. Check the OTAR profile in the codeplug.'),
+    (r'SCEP uplink unauthorized, llId = (?P<rid>\d+), srcIp = (?P<why>[\d.]+)', 'register', 'fail', 'Radio used an IP address it was not given: {why}',
+     'Make the IP address in the radio match the one under Radios.'),
     (r'rekey request denied, llId = (?P<rid>\d+)', 'allowed', 'fail', 'KMF turned the request down', 'Look at the lines just above this one in the log.'),
 ]
 OTAR = [(re.compile(p), a, b, c, d) for p, a, b, c, d in OTAR]
+
+HEX = re.compile(r'^\s*[0-9A-Fa-f]{4}:\s+(?:[0-9A-Fa-f]{2}\s+)+')
+UNKNOWN = re.compile(r'\bunknown\b|\bunhandled\b', re.I)
+BORING = re.compile(r'CPU type|location unknown|encode', re.I)
 
 CALL = re.compile(r'P25, (?:Private )?Call (Start|End), peer = (\d+).*?srcId = (\d+), dstId = (\d+)(?:, duration = (\d+))?.*?streamId = (\d+)')
 VOICE_RF = re.compile(r'P25 Voice Call, srcId = (\d+), dstId = (\d+)')
@@ -92,12 +102,33 @@ class Session:
 class Events:
     def __init__(self):
         self.lock = threading.RLock()
-        self.lines = {'fne': collections.deque(maxlen=4000), 'host': collections.deque(maxlen=4000)}
+        self.lines = {w: collections.deque(maxlen=4000) for w in ('fne', 'host', 'bridge', 'patch')}
         self.seq = 0
         self.sessions, self.calls = collections.deque(maxlen=60), collections.deque(maxlen=100)
         self.radios, self.quality = {}, collections.deque(maxlen=60)
         self.last = {}       # named moments, e.g. last RF activity
         self.current = None  # stream in progress on RF
+        self.subs, self.born = [], time.time() - 5
+        self.unknown, self.unknown_file, self._dump = collections.deque(maxlen=500), None, None
+
+    def emit(self, kind, at, d):
+        """Pass news on, but not the old log lines read at start-up."""
+        if at and at >= self.born:
+            for f in self.subs:
+                f(kind, d)
+
+    def _unidentified(self, src, at, tag, text):
+        """Keep anything DVM could not name, with the bytes it printed after it."""
+        if HEX.match(text):
+            if self._dump and self._dump['src'] == src and at - self._dump['at'] < 1:
+                self._dump['raw'].append(text.strip())
+        elif UNKNOWN.search(text) and not BORING.search(text):
+            self._dump = d = dict(src=src, at=at, tag=tag, text=text, raw=[])
+            self.unknown.append(d)
+            self.emit('unidentified', at, dict(at=at, src=src, text=text))
+            if self.unknown_file and at >= self.born:
+                with open(self.unknown_file, 'a') as f:
+                    f.write(datetime.datetime.fromtimestamp(at).isoformat() + ' ' + src + ' ' + text + '\n')
 
     @staticmethod
     def stamp(d, t):
@@ -114,7 +145,10 @@ class Events:
             lvl, d, t, tag, text = m.groups()
             at = self.stamp(d, t)
             self.lines[src].append(dict(n=self.seq, lvl=lvl, at=at, tag=tag or '', text=text))
-            (self._fne if src == 'fne' else self._host)(at, lvl, tag or '', text)
+            self.emit('line', at, dict(src=src, lvl=lvl, at=at, tag=tag or '', text=text))
+            self._unidentified(src, at, tag or '', text)
+            if src in ('fne', 'host'):
+                (self._fne if src == 'fne' else self._host)(at, lvl, tag or '', text)
 
     def _session(self, rid, at, new=False):
         for s in reversed(self.sessions):
@@ -132,10 +166,12 @@ class Events:
             kind, peer, src, dst, dur, stream = m.groups()
             if kind == 'Start':
                 self.calls.append(dict(stream=stream, at=at, src=int(src), dst=int(dst), peer=int(peer), dur=None, live=True))
+                self.emit('call', at, dict(event='start', at=at, radio=int(src), talkgroup=int(dst), site=int(peer)))
             else:
                 for c in reversed(self.calls):
                     if c['stream'] == stream:
                         c.update(live=False, dur=int(dur or 0))
+                        self.emit('call', at, dict(event='end', at=at, radio=int(src), talkgroup=int(dst), site=int(peer), seconds=int(dur or 0)))
                         break
             self.radios.setdefault(int(src), {}).update(last=at, what='voice')
             return
@@ -169,6 +205,7 @@ class Events:
                 # the warm start answer carries a status for its throwaway key
                 sid, title = 'tempkey', 'Temporary key accepted' if state == 'ok' else 'Radio rejected it: {why}'
             s.step(sid, state, title.format(**fmt), fix.format(**fmt), at)
+            self.emit('rekey', at, dict(at=at, radio=rid, step=sid, state=state, text=title.format(**fmt)))
             s.raw.append(text)
             self.radios.setdefault(rid, {}).update(last=at, what='rekey')
             return

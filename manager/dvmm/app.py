@@ -1,35 +1,22 @@
 """Everything the web interface can do, independent of HTTP."""
 import base64, io, json, os, re, secrets, shutil, tarfile, threading, time, urllib.parse
-from . import board, diag, ekc, vault, yamlform
+from . import board, diag, ekc, jobs, vault, yamlform
+from .base import HERE, UserError, _int, _text
 from .events import Events, Tailer
+from .feeds import Feeds
+from .more import More
 from .rest import DvmRest, RestError
 from .services import Services
 
-FILES = {'host': 'config.yml', 'fne': 'fne-config.yml'}
+FILES = {'host': 'config.yml', 'fne': 'fne-config.yml', 'bridge': 'bridge-config.yml', 'patch': 'patch-config.yml'}
 LISTS = ('rid_acl.dat', 'rid_alias.dat', 'peer_list.dat', 'talkgroup_rules.yml', 'iden_table.dat', 'adj_site_map.yml')
 BACKUP = tuple(FILES.values()) + LISTS + ('key_container.ekc', 'vault.json')
 CRYPTO_PW = 'master.crypto_container.password'
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Rekeying over IP uses a small private network that exists only inside the FNE.
+IPNET, KMF_IP, KMF_PORT = '10.25.25.', '10.25.25.1', 64414
 
 
-class UserError(Exception):
-    """Shown to the person as is."""
-
-
-def _int(v, lo, hi, name):
-    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
-        raise UserError('%s must be a whole number from %d to %d.' % (name, lo, hi))
-    return v
-
-
-def _text(v, name, rx=r"[^\",\\\x00-\x1f]{0,64}"):
-    v = str(v or '').strip()
-    if not re.fullmatch(rx, v):
-        raise UserError('%s has characters that are not allowed.' % name)
-    return v
-
-
-class App:
+class App(More):
     def __init__(self, conf, logs, bindir, mode, run):
         self.conf, self.logs, self.run = conf, logs, run
         self.kek = self.salt = self.key_pw = None   # RAM only
@@ -39,13 +26,17 @@ class App:
         if os.path.exists(self.p('manager.json')):
             self.settings = json.load(open(self.p('manager.json')))
         self.services = Services(mode, bindir, conf, run)
+        self.jobs, self.cal = jobs.Jobs(mode, bindir, conf), None
         self.events = Events()
+        self.events.unknown_file = os.path.join(logs, 'unidentified.txt')
         self.fne, self.host = DvmRest('The FNE'), DvmRest('dvmhost')
-        self.tails = [Tailer(self.events, 'fne', os.path.join(logs, 'FNE-*.log')), Tailer(self.events, 'host', os.path.join(logs, 'HOST-*.log'))]
+        self.tails = [Tailer(self.events, w, os.path.join(logs, w.upper() + '-*.log')) for w in FILES]
+        self.feeds = Feeds(self)
         self._live, self._live_at = {}, 0
         self._recover()
         for t in self.tails:
             t.start()
+        self.feeds.start()
 
     # ---- files -----------------------------------------------------------
     def p(self, name):
@@ -85,7 +76,7 @@ class App:
         """Start what this machine is set up to run."""
         if 'fne' in self.roles():
             self.render()
-        for w in self.roles():
+        for w in self.roles() + self.extras():
             if not self.services.status(w)['running']:
                 self._try_service(w, 'start')
 
@@ -190,7 +181,7 @@ class App:
             calls = [dict(c, name=names.get(c['src'], '')) for c in list(ev.calls)[-12:][::-1]]
             quality = list(ev.quality)
         return dict(locked=self.locked(), role=self.settings.get('role'), name=self.settings.get('name', ''), chain=chain, audit=diag.audit(self),
-                    services={w: self.services.status(w) for w in self.roles()}, calls=calls, quality=quality,
+                    services={w: self.services.status(w) for w in self.roles() + self.extras()}, calls=calls, quality=quality,
                     rekeys=ev.rekeys()[:4], names=names, peers=live.get('peers') or [], modem=(live.get('host') or {}).get('modem'),
                     host=live.get('host'), now=time.time())
 
@@ -202,6 +193,9 @@ class App:
         if not d.get('license'):
             raise UserError('DVM needs you to accept its terms before dvmhost will start.')
         name = _text(d.get('name') or 'SITE1', 'Site name', r'[A-Za-z0-9_-]{1,16}')
+        need = [w for w in {'both': ('fne', 'host')}.get(role, (role,)) if w not in self.jobs.installed()]
+        if need:
+            raise UserError('Install the programs first: ' + ', '.join(jobs.PROGRAMS[w] for w in need) + '.')
         tpl = lambda n: open(os.path.join(HERE, 'templates', n)).read()
         join = {}
         if role == 'host':
@@ -240,6 +234,8 @@ class App:
                 'iAgreeNotToBeStupid': True, 'master.password': link_pw, 'master.encrypted': True, 'master.presharedKey': psk,
                 'master.allowDMRTraffic': True, 'master.allowNXDNTraffic': False,
                 'master.kmf.enable': True, 'master.kmf.presharedKey': secrets.token_hex(32).upper(), 'master.kmf.otarPort': 0,
+                'vtun.enable': False, 'vtun.digitalMode': 'p25', 'vtun.address': KMF_IP, 'vtun.netmask': '255.255.255.0', 'vtun.broadcast': IPNET + '255',
+                'master.packetData.ipPool.startAddress': IPNET + '200', 'master.packetData.ipPool.endAddress': IPNET + '250',
                 'master.crypto_container.enable': True, 'master.crypto_container.file': self.p('key_container.ekc'),
                 CRYPTO_PW: vault.PLACEHOLDER, 'master.crypto_container.remoteAccessPassword': secrets.token_hex(16),
                 'master.talkgroup_rules.file': self.p('talkgroup_rules.yml'), 'master.adj_site_map.file': self.p('adj_site_map.yml'),
@@ -261,6 +257,7 @@ class App:
             if body is not None:
                 self.write(f, body)
         self.settings.update(role=role, name=name)
+        self.settings.pop('plan', None)
         self.save_settings()
         if role != 'host':
             self.seal()
@@ -301,6 +298,7 @@ class App:
     # ---- channel ---------------------------------------------------------
     def _channel(self, text, c):
         """mode 'bench': radios talk straight to the hotspot on one frequency.
+        mode 'repeater': the board drives a repeater, or a V.24 station.
         mode 'link': hotspot acts like a radio on a repeater, so it transmits on
         the repeater's input and listens on its output."""
         def hz(v, name):
@@ -308,11 +306,19 @@ class App:
                 f = round(float(v) * 1e6)
             except (TypeError, ValueError):
                 raise UserError(name + ' must be a frequency in MHz.')
+            if v24:
+                if not 30e6 <= f <= 960e6:
+                    raise UserError(name + ' must be a frequency in MHz.')
+                return f      # a label here; the station is tuned by its own software
             if not (136e6 <= f <= 174e6 or 219e6 <= f <= 225e6 or 380e6 <= f <= 520e6 or 842e6 <= f <= 950e6):
                 raise UserError(name + ' is outside what these boards and DVM support.')
             return f
+        mode, v24 = c.get('mode', 'bench'), c.get('board') == 'v24'
+        mode = 'repeater' if v24 else mode
+        if mode not in ('bench', 'link', 'repeater'):
+            raise UserError('Pick how the channel is used.')
+        bench = mode == 'bench'
         tx = hz(c.get('tx'), 'Transmit frequency')
-        bench = c.get('mode', 'bench') == 'bench'
         rx = tx if bench else hz(c.get('rx'), 'Receive frequency')
         if not bench and rx == tx:
             raise UserError('Through a repeater, transmit and receive must be different.')
@@ -324,7 +330,8 @@ class App:
                 '2,%d,6.25,%.6f,12.5,\n' % (tx - 6250, offset))
         text = yamlform.set_many(text, {
             'system.config.nac': nac if not nac.isdigit() else int(nac) if nac[0] != '0' else nac, 'system.simplexSameFrequency': bench,
-            'system.modem.protocol.type': 'null' if c.get('nomodem') else 'uart', 'system.modem.protocol.mode': 'air',
+            'system.modem.protocol.type': 'null' if c.get('nomodem') else 'uart', 'system.modem.protocol.mode': 'dfsi' if v24 else 'air', 'system.duplex': mode == 'repeater',
+            'system.modem.dfsi.fullDuplex': v24 and bool(c.get('repeat', True)), 'system.modem.dfsi.rtrt': bool(c.get('rtrt', True)),
             'system.modem.protocol.uart.port': port, 'system.modem.protocol.uart.speed': _int(c.get('speed', 115200), 9600, 921600, 'Port speed'),
             'system.modem.hotspot.rxTuning': _int(c.get('rxTuning', 0), -20000, 20000, 'Receive offset'),
             'system.modem.hotspot.txTuning': _int(c.get('txTuning', 0), -20000, 20000, 'Transmit offset'),
@@ -344,7 +351,8 @@ class App:
         except (OSError, StopIteration, ValueError, IndexError):
             pass
         h = 'system.modem.hotspot.'
-        return dict(mode='bench' if g('system.simplexSameFrequency') else 'link', tx=tx, rx=rx and round(rx, 6), nac=str(g('system.config.nac')),
+        return dict(mode='bench' if g('system.simplexSameFrequency') else 'repeater' if g('system.duplex') else 'link', board='v24' if g('system.modem.protocol.mode') == 'dfsi' else 'air',
+                    repeat=g('system.modem.dfsi.fullDuplex'), rtrt=g('system.modem.dfsi.rtrt'), tx=tx, rx=rx and round(rx, 6), nac=str(g('system.config.nac')),
                     port=g('system.modem.protocol.uart.port'), speed=g('system.modem.protocol.uart.speed'), nomodem=g('system.modem.protocol.type') == 'null',
                     rxTuning=g(h + 'rxTuning'), txTuning=g(h + 'txTuning'), power=g(h + 'rfPower', 95), txLevel=int(g('system.modem.txLevel')),
                     rxLevel=int(g('system.modem.rxLevel')))
@@ -507,7 +515,7 @@ class App:
             alias = _text(d.get('alias') or cur[2], 'Name')
             kid = self._free_kid(keys)
             self.key_add(dict(kind='UKEK', name='UKEK ' + (alias or str(rid)), kid=kid, sln=61440, rsi=rid))
-            self.radio_save(dict(rid=rid, alias=alias, ip=d.get('ip') or cur[3], enabled=True, canRekey=True, canRequestKeys=cur[4] == '1', kids=d.get('kids') or []))
+            self.radio_save(dict(rid=rid, alias=alias, ip=d.get('ip') or cur[3] or (self._free_ip() if self.over_ip() else ''), enabled=True, canRekey=True, canRequestKeys=cur[4] == '1', kids=d.get('kids') or []))
         return self.load_sheet(rid)
 
     @staticmethod
@@ -515,12 +523,24 @@ class App:
         used = {k['kid'] for k in keys}
         return next(k for k in range(0xF001, 0xFFFF) if k not in used)
 
+    def over_ip(self):
+        t = self.read_conf('fne')
+        return bool(t and yamlform.get(t, 'vtun.enable') and yamlform.get(t, 'master.kmf.otarPort'))
+
+    def _free_ip(self, rows=None):
+        used = {c[3] for c in rows or self._rid_rows()[1]}
+        ip = next((IPNET + str(n) for n in range(10, 200) if IPNET + str(n) not in used), None)
+        if not ip:
+            raise UserError('All 190 radio IP addresses are taken.')
+        return ip
+
     def load_sheet(self, rid):
         k = next((k for k in self.keys_list() if k['kind'] == 'UKEK' and k['rsi'] == rid), None)
         if not k:
             raise UserError('That radio has no UKEK.')
         return dict(rid=rid, name=k['name'], key=self.key_get('UKEK', k['index']), kid=k['kid'], sln=k['sln'], kcv=k['kcv'],
-                    kmf=yamlform.get(self.read_conf('fne'), 'master.kmf.rsi'))
+                    kmf=yamlform.get(self.read_conf('fne'), 'master.kmf.rsi'),
+                    over_ip=dict(kmf=KMF_IP, port=KMF_PORT, radio=next((c[3] for c in self._rid_rows()[1] if int(c[0]) == rid), '')) if self.over_ip() else None)
 
     def radio_newkek(self, rid):
         with self.lock:
@@ -570,6 +590,13 @@ class App:
         body['config'].setdefault('permittedRids', [])
         body.update(name=_text(d.get('name'), 'Name'), alias=_text(d.get('alias'), 'Description'), source=dict(tgid=tg, slot=slot))
         body['config'].update(active=bool(d.get('active', True)), parrot=bool(d.get('parrot')), strapping=_int(d.get('strapping', 0), 0, 2, 'Encryption'))
+        if 'affiliated' in d:
+            body['config']['affiliated'] = bool(d['affiliated'])
+        for k in ('inclusion', 'exclusion', 'always', 'preferred', 'permittedRids'):
+            if k in d:
+                body['config'][k] = [int(x) for x in re.findall(r'\d{1,9}', str(d[k]))]
+        if 'rewrite' in d:
+            body['config']['rewrite'] = [dict(peerid=int(a), tgid=int(b), slot=int(c or 1)) for a, b, c in re.findall(r'(\d{1,9})\s*:\s*(\d{1,8})(?:\s*:\s*([12]))?', str(d['rewrite']))]
         self.fne.put('/tg/add', body)
         self.fne.get('/tg/commit')
 
@@ -582,7 +609,7 @@ class App:
         t = self.read_conf('fne')
         g = lambda p: yamlform.get(t, p)
         out = dict(kmf=dict(enable=g('master.kmf.enable') and g('master.crypto_container.enable'), rsi=g('master.kmf.rsi'), warmStart=g('master.kmf.warmStart'),
-                            changeover=g('master.kmf.changeoverAfterRekey'), debug=g('master.kmf.debug')), port=g('master.port'),
+                            changeover=g('master.kmf.changeoverAfterRekey'), debug=g('master.kmf.debug'), overIp=self.over_ip(), ip=KMF_IP, ipPort=KMF_PORT), port=g('master.port'),
                    encrypted=g('master.encrypted'), peers=self.live().get('peers') or [], stats=self.live().get('stats'), tgs=[], err='')
         try:
             out['tgs'] = self.talkgroups()
@@ -592,7 +619,19 @@ class App:
 
     def set_kmf(self, d):
         b = lambda k: bool(d.get(k))
+        ip = b('enable') and b('overIp')
+        if ip and not os.path.exists('/dev/net/tun'):
+            raise UserError('This machine has no tunnel driver, so it cannot rekey over IP. Run the installer again, then retry.')
+        if ip:
+            with self.lock:
+                head, rows = self._rid_rows()
+                for c in rows:
+                    if not c[3].startswith(IPNET):
+                        c[3] = self._free_ip(rows)
+                self._save_rids(head, rows)
         self.write('fne-config.yml', yamlform.set_many(self.read_conf('fne'), {
+            'vtun.enable': ip, 'vtun.digitalMode': 'p25', 'vtun.address': KMF_IP, 'vtun.netmask': '255.255.255.0', 'vtun.broadcast': IPNET + '255',
+            'master.packetData.ipPool.startAddress': IPNET + '200', 'master.packetData.ipPool.endAddress': IPNET + '250', 'master.kmf.otarPort': KMF_PORT if ip else 0,
             'master.kmf.enable': b('enable'), 'master.crypto_container.enable': b('enable'), 'master.kmf.rsi': _int(d.get('rsi'), 1, 9999999, 'KMF ID'),
             'master.kmf.warmStart': b('warmStart'), 'master.kmf.changeoverAfterRekey': b('changeover'), 'master.kmf.debug': b('debug')}))
         self._try_service('fne', 'restart')
@@ -634,7 +673,9 @@ class App:
             except KeyError:
                 raise UserError('The crypto_container password line is missing. Put it back; its value is filled in for you.')
         self.write(name, text)
-        if name == 'config.yml':
+        if name in ('bridge-config.yml', 'patch-config.yml'):
+            self._try_service(name.split('-')[0], 'restart')
+        elif name == 'config.yml':
             self._try_service('host', 'restart')
         elif name == 'fne-config.yml':
             self._try_service('fne', 'restart')

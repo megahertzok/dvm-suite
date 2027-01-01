@@ -5,7 +5,7 @@ for bench tests on a machine without systemd.
 """
 import os, subprocess
 
-UNITS = {'fne': 'dvmfne', 'host': 'dvmhost'}
+UNITS = {'fne': 'dvmfne', 'host': 'dvmhost', 'bridge': 'dvmbridge', 'patch': 'dvmpatch'}
 
 
 class Services:
@@ -13,7 +13,7 @@ class Services:
         self.mode, self.bindir, self.confdir, self.rundir, self.procs = mode, bindir, confdir, rundir, {}
 
     def _conf(self, which):
-        return os.path.join(self.rundir, 'fne-config.yml') if which == 'fne' else os.path.join(self.confdir, 'config.yml')
+        return os.path.join(self.rundir, 'fne-config.yml') if which == 'fne' else os.path.join(self.confdir, {'host': 'config.yml'}.get(which, which + '-config.yml'))
 
     def status(self, which):
         unit = UNITS[which]
