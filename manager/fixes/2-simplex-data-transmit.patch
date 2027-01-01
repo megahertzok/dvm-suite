@@ -1,0 +1,43 @@
+diff --git a/src/host/p25/packet/Data.cpp b/src/host/p25/packet/Data.cpp
+index ebf2a21..8670778 100644
+--- a/src/host/p25/packet/Data.cpp
++++ b/src/host/p25/packet/Data.cpp
+@@ -207,7 +207,7 @@ bool Data::process(uint8_t* data, uint32_t len)
+                 }
+ 
+                 // only repeat the PDU locally if the packet isn't for the FNE
+-                if (m_repeatPDU && m_rfAssembler->dataHeader.getLLId() != WUID_FNE) {
++                if (m_repeatPDU && m_p25->m_duplex && m_rfAssembler->dataHeader.getLLId() != WUID_FNE) {
+                     writeRF_PDU_Ack_Response(m_rfAssembler->dataHeader.getResponseClass(), m_rfAssembler->dataHeader.getResponseType(), m_rfAssembler->dataHeader.getResponseStatus(),
+                         m_rfAssembler->dataHeader.getLLId(), (m_rfAssembler->dataHeader.getSrcLLId() > 0U), m_rfAssembler->dataHeader.getSrcLLId());
+                 }
+@@ -1149,13 +1149,12 @@ bool Data::writeRF_PDU(const uint8_t* pdu, uint32_t bitLength, bool imm, bool ac
+ 
+     //Utils::dump("P25, Data::writeRF_PDU(), Raw PDU OSP", data, newByteLength + 2U);
+ 
+-    bool queued = false;
+-    if (m_p25->m_duplex) {
+-        data[0U] = modem::TAG_DATA;
+-        data[1U] = 0x00U;
++    // a simplex site must still transmit what the network sends it (registration
++    // responses, acknowledgments, IP data); only the local repeat is duplex-only
++    data[0U] = modem::TAG_DATA;
++    data[1U] = 0x00U;
+ 
+-        queued = m_p25->addFrame(data, newByteLength + 2U, false, imm);
+-    }
++    bool queued = m_p25->addFrame(data, newByteLength + 2U, false, imm);
+ 
+     m_p25->writeRF_TDU(true, imm);
+     return queued;
+@@ -1176,6 +1175,10 @@ bool Data::writeNet_PDU_Buffered()
+ 
+ void Data::writeRF_PDU_Buffered()
+ {
++    // repeating a packet back to the channel it came from needs a duplex site
++    if (!m_p25->m_duplex)
++        return;
++
+     uint32_t bitLength = 0U;
+     UInt8Array data = m_rfAssembler->assemble(m_rfAssembler->dataHeader, m_rfAssembler->getExtendedAddress(), m_rfAssembler->getAuxiliaryES(), m_rfPduUserData, &bitLength);
+     queueRF_PDU(data.get(), bitLength);

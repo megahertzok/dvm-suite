@@ -90,22 +90,28 @@ If one is broken, fix it before anything else.
 | Key messages fail, voice is fine | Error rate over 1% | The error rate on Channel |
 | Ready to rekey, but nothing arrives | Data is off for the channel, or the radio is using IP | The log, while requesting |
 | Fails to decrypt | UKEK in the radio is from an older load sheet | Compare the key ID in the radio with the load sheet |
+| Radio says "reg failed", and the log repeats registration ACCEPT | A DVM build without fix 2 below, so nothing is sent on a simplex board | Help, Check deployment shows the DVM build red |
 | Rekeying stopped after a power cut | Nobody signed in | Diagnose shows Keys locked |
 | Site will not link | UDP 62031 is blocked, or an old join code | The site's log |
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
 
-## Two DVM bugs it works around
+## Three DVM bugs it works around
 
-Both are in release 2026-11-28.
+All are in release 2026-11-28. The patches are in `fixes/`. When one changes, raise `FIXES` in `dvm-job` and `BUILD` in `dvmm/jobs.py`, so the page offers a rebuild.
 
-1. **The FNE stops when it answers a radio's IP data.** `Assembler::assemble()` asserts that user data is not null, but an acknowledgment has none. Release builds keep the assert. `dvm-job` removes that one line before building. The code after it already handles null.
-2. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
+1. **The FNE stops when it answers a radio's IP data.** `Assembler::assemble()` asserts that user data is not null, but an acknowledgment has none. Release builds keep the assert. `fixes/1-fne-ip-data-crash.patch` removes that one line. The code after it already handles null.
+2. **dvmhost sends no data on a simplex board.** `Data::writeRF_PDU()` queues the packet only when `system.duplex` is true, but the log says "transmitting network PDU" either way. Every registration answer, acknowledgment and key message is lost, so no rekey can work. Voice is not affected. `fixes/2-simplex-data-transmit.patch` always queues it, and keeps local repeat for duplex only. `tests/test_hat.py` proves it with a pretend board.
+3. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
+
+## Seen working on real hardware
+
+- Raspberry Pi 4 with Debian 13: the installer, the build and a simplex MMDVM hat.
+- An APX on a conventional channel: heard by the hat, and it registers for data with the FNE. The FNE gives it an IP address.
 
 ## Not proven yet
 
-- Any real radio, board or repeater. The tests use the real DVM programs and a pretend radio.
-- The installer on a real Raspberry Pi.
+- A finished rekey on a real radio.
 - V.24 stations, and rekeying through one.
 - An APX rekeying on a conventional channel with DVM's KMF. The code supports it. No report of it was found.
 

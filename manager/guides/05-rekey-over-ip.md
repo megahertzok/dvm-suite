@@ -17,7 +17,9 @@ If your OTAR profile in CPS has a **KMF IP Address**, your radio may use IP. Tur
    - **KMF IP Address**: `10.25.25.1`
    - **KMF UDP Port**: `64414`
    - **Subscriber OTAR Port**: leave it alone at first
-4. If the radio has an IP address of its own, it must match the one under **Radios**.
+4. Choose how the radio gets its IP address. Either works:
+   - **From the FNE**: Conventional System, **Features**, **CAI Data Registration** on. In the Data Profile, **Subscriber Air-Interface IP Address** `0.0.0.0`.
+   - **Fixed**: CAI Data Registration off, and that IP address set to the one under **Radios**.
 5. Ask for a rekey, as in *Your first over-the-air rekey*.
 
 These addresses are private to DVM. They do not touch your home network.
@@ -28,6 +30,7 @@ The radio registers with the KMF first, then asks. Both show on **Rekeying** or 
 
 | You see | Do this |
 |---|---|
+| The radio says **reg failed** | It asked for an IP address and heard no answer. Check **System** for a newer DVM build, then check that the radio hears the board with the parrot. |
 | Used an IP address it was not given | Make the radio's address match the one under **Radios**. |
 | Asked over IP before registering | Check the KMF address and port in the codeplug. |
 | Did not ask for an answer | Check the OTAR profile. DVM stays quiet when a request says no reply is wanted. |
@@ -38,4 +41,4 @@ The KMF listens on UDP 64414. Do not forward that port from the internet. Radios
 
 ## Good to know
 
-DVM's 2026-11-28 release has a bug that stops the FNE when a radio sends it IP data. DVM Manager fixes it during the install. If you bring your own build with `--binaries`, leave this switch off unless that build has the fix.
+DVM's 2026-11-28 release has two bugs that break this. One stops the FNE when a radio sends it IP data. The other keeps a simplex board from sending any data. DVM Manager fixes both when it builds DVM. A build you bring with `--binaries` needs the same fixes, from `manager/fixes`.

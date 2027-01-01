@@ -7,4 +7,5 @@ for f in install.sh dvm-job tools/*.sh; do bash -n "$f"; done
 python3 tests/test_tracker.py
 python3 tests/test_board.py
 python3 tests/test_live.py "$BIN"
+python3 tests/test_hat.py "$BIN" "$BIN/air"
 sudo python3 tests/test_suite.py "$BIN" "$BIN/radio"

@@ -56,7 +56,7 @@ fi
 say "Installing DVM Manager"
 rm -rf /opt/dvm/manager.new
 install -d -m 755 /opt/dvm/manager.new
-cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/guides" "$HERE/dvm-job" "$HERE/install.sh" /opt/dvm/manager.new/
+cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/guides" "$HERE/fixes" "$HERE/dvm-job" "$HERE/install.sh" /opt/dvm/manager.new/
 chown -R root:root /opt/dvm/manager.new
 chmod -R u=rwX,go=rX /opt/dvm/manager.new
 chmod 755 /opt/dvm/manager.new/dvm-job

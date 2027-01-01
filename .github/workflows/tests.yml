@@ -19,7 +19,7 @@ jobs:
         id: cache
         with:
           path: dvm-bin
-          key: dvm-${{ steps.dvm.outputs.commit }}-${{ hashFiles('manager/tools/build.sh', 'manager/tests/radio.cpp') }}
+          key: dvm-${{ steps.dvm.outputs.commit }}-${{ hashFiles('manager/tools/build.sh', 'manager/tests/*.cpp', 'manager/fixes/*.patch') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: manager/tools/build.sh "${{ steps.dvm.outputs.commit }}" dvm-bin
       - run: manager/tools/test.sh dvm-bin

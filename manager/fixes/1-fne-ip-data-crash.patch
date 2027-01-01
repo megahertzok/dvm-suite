@@ -1,0 +1,12 @@
+diff --git a/src/common/p25/data/Assembler.cpp b/src/common/p25/data/Assembler.cpp
+index e9baee3..0523760 100644
+--- a/src/common/p25/data/Assembler.cpp
++++ b/src/common/p25/data/Assembler.cpp
+@@ -357,7 +357,6 @@ bool Assembler::disassemble(const uint8_t* pduBlock, uint32_t blockLength, bool
+ UInt8Array Assembler::assemble(data::DataHeader& dataHeader, bool extendedAddress, bool auxiliaryES, 
+     const uint8_t* pduUserData, uint32_t* assembledBitLength, void* userContext)
+ {
+-    assert(pduUserData != nullptr);
+ 
+     if (assembledBitLength != nullptr)
+         *assembledBitLength = 0U;

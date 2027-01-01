@@ -47,7 +47,10 @@ Use the suite, and you never touch GitHub again. See *Run several machines from 
 
 ## Update DVM Manager
 
-Run `git pull` in `dvm-suite`, then `sudo ./install.sh` again. Settings and keys stay.
+1. Run `git pull` in `dvm-suite`, then `sudo ./install.sh` again. Settings and keys stay.
+2. Sign in again. That also unlocks the keys.
+3. Open **System**. If it says a newer DVM build is ready, press **Build it**. This takes as long as the first build did.
+4. Restart **FNE** and **dvmhost** there, so they run the new build.
 
 ## If the install stops
 

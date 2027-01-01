@@ -73,7 +73,9 @@ def compare(d):
     asm = rd(d, 'src', 'common', 'p25', 'data', 'Assembler.cpp')
     m = re.search(r'^UInt8Array Assembler::assemble\(.*?^}', asm, re.M | re.S)
     fixed = not (m and 'assert(pduUserData != nullptr);' in m.group(0))
-    L += ['', '### The crash fix', '', 'DVM fixed the IP data crash itself, so our patch in `dvm-job` can go.' if fixed else 'DVM still has the IP data crash. `dvm-job` still has to patch it.']
+    L += ['', '### The crash fix', '', 'DVM fixed the IP data crash itself, so `fixes/1-fne-ip-data-crash.patch` can go.' if fixed else 'DVM still has the IP data crash. `fixes/1-fne-ip-data-crash.patch` is still needed.']
+    tx = re.search(r'^bool Data::writeRF_PDU\(.*?^}', rd(d, 'src', 'host', 'p25', 'packet', 'Data.cpp'), re.M | re.S)
+    L += ['', '### The simplex data fix', '', 'DVM still sends no data on a simplex board. `fixes/2-simplex-data-transmit.patch` is still needed.' if tx and 'if (m_p25->m_duplex)' in tx.group(0) else 'DVM seems to send data on a simplex board now. Check, then drop `fixes/2-simplex-data-transmit.patch`.']
     return '\n'.join(L).strip(), work
 
 

@@ -27,7 +27,7 @@ class More:
             have = open(os.path.join(self.services.bindir, 'commit')).read().strip()
         except OSError:
             have = ''
-        return dict(jobs.machine(), update=bool(have and have != jobs.COMMIT), release=jobs.RELEASE, installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
+        return dict(jobs.machine(), update=bool(have and have != jobs.BUILD), release=jobs.RELEASE, installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
 
     def brief(self):
         """What a joined machine tells its suite about itself. No secrets."""
@@ -66,7 +66,7 @@ class More:
         except OSError:
             commit = ''
         if need:
-            add(commit == jobs.COMMIT if commit else False, 'DVM build: ' + (commit[:8] or 'not built by DVM Manager'), 'install', 'Install it from the System page, so the FNE fix is included.')
+            add(commit == jobs.BUILD if commit else False, 'DVM build: ' + (commit[:8] or 'not built by DVM Manager'), 'install', 'Install it from the System page, so the DVM fixes are included.')
         chan = ''
         if 'host' in need:
             c = self.channel()
