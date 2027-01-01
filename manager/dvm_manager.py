@@ -160,7 +160,7 @@ class Core:
             return 500, {'error': 'Something broke inside DVM Manager. Its service log has the details.'}, None
 
     # what an access token may reach. Keys, settings and files never.
-    READ = {'overview', 'rekeys', 'log', 'radios', 'network', 'unknown', 'control', 'system'}
+    READ = {'overview', 'rekeys', 'log', 'radios', 'network', 'unknown', 'control', 'system', 'report'}
     CONTROL = READ | {'control/run', 'radios/command'}
 
     def token(self, path, d, tok, ip):
@@ -228,7 +228,7 @@ class Core:
             'files/version': lambda: dict(text=a.file_version(d['name'], d['version'])), 'service': lambda: a._try_service(d['which'], d['action']),
             'board': a.board_identify, 'suite': lambda: a.set_suite(d.get('url')),
             'host/debug': lambda: a.host_debug(bool(d.get('on'))),
-            'system': a.system_info, 'install': lambda: a.install(d), 'job': lambda: a.jobs.status(d['job']), 'job/start': lambda: a.job({'uart': 'uart', 'reboot': 'reboot'}[d['job']]),
+            'help': a.guides, 'report': a.report, 'system': a.system_info, 'install': lambda: a.install(d), 'job': lambda: a.jobs.status(d['job']), 'job/start': lambda: a.job(d['job'] if d['job'] in ('uart', 'reboot') else 'none'),
             'control': lambda: dict(commands=control.catalog(a.roles())), 'control/run': lambda: a.control_run(d.get('id'), d.get('values')), 'unknown': a.unknown,
             'peers': a.peers_get, 'peers/save': lambda: a.peer_save(d), 'peers/delete': lambda: a.peer_delete(int(d['peerId'])), 'peers/only': lambda: a.peer_only(bool(d.get('on'))), 'upstream/save': lambda: a.upstream_save(d),
             'extra': lambda: a.extra_get(d['which']), 'extra/save': lambda: a.extra_save(d['which'], d),
@@ -304,6 +304,10 @@ def make_cert(path):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     ctx = None
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], (OSError, ssl.SSLError)):      # a browser hanging up is not news
+            super().handle_error(request, client_address)
 
     def finish_request(self, request, client_address):
         # TLS handshake happens in the worker thread, so one slow client cannot block the rest

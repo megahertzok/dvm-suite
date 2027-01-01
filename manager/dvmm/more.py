@@ -31,6 +31,76 @@ class More:
                     services={w: self.services.status(w)['running'] for w in self.roles() + self.extras()}, installed=self.jobs.installed(),
                     locked=self.locked(), claimed='admin' in self.settings)
 
+    @staticmethod
+    def guides():
+        d = os.path.join(HERE, 'guides')
+        out = []
+        for f in sorted(os.listdir(d)):
+            if f.endswith('.md'):
+                title, _, text = open(os.path.join(d, f)).read().partition('\n')
+                out.append(dict(id=f[3:-3], title=title.lstrip('# ').strip(), text=text.strip()))
+        return dict(guides=out)
+
+    def report(self):
+        """Grade this machine against the guides. Nothing private goes in: no keys,
+        passwords, names, radio IDs or addresses."""
+        sysi, out = self.system_info(), []
+        add = lambda ok, text, guide, fix='': out.append(dict(state={True: 'pass', False: 'fail', None: 'not yet'}[ok], text=text, guide=guide, fix=fix))
+        try:
+            osn = re.search(r'PRETTY_NAME="(.*?)"', open('/etc/os-release').read()).group(1)
+        except (OSError, AttributeError):
+            osn = 'unknown'
+        u = os.uname()
+        add(u.machine in ('aarch64', 'x86_64'), '64-bit system (%s, %s)' % (osn, u.machine), 'install', 'Use the 64-bit version of the system.')
+        need = self.roles()
+        add(bool(need) or None, 'Set up as: ' + {'both': 'site and FNE', 'host': 'site only', 'fne': 'FNE only'}.get(self.settings.get('role'), 'nothing yet'), 'install', 'Finish setup.')
+        for w in need + self.extras():
+            add(w in sysi['installed'], jobs.PROGRAMS[w] + ' installed', 'install', 'Install it on the System page.')
+            add(self.services.status(w)['running'], jobs.PROGRAMS[w] + ' running', 'troubleshoot', 'Start it on the System page, then read its log.')
+        try:
+            commit = open(os.path.join(self.services.bindir, 'commit')).read().strip()
+        except OSError:
+            commit = ''
+        if need:
+            add(commit == jobs.COMMIT if commit else False, 'DVM build: ' + (commit[:8] or 'not built by DVM Manager'), 'install', 'Install it from the System page, so the FNE fix is included.')
+        chan = ''
+        if 'host' in need:
+            c = self.channel()
+            chan = 'Channel: %s, transmit %s MHz, receive %s MHz, NAC %s, port %s' % ('V.24 station' if c['board'] == 'v24' else c['mode'], c['tx'], c['rx'], c['nac'], c['port'])
+            if sysi['pi'] and 'ttyAMA' in str(c['port']):
+                add(sysi['uart'] and not sysi['reboot'], 'Pi serial port is free for the board', 'install', 'Free it on the System page, then reboot.')
+        if need:
+            o = self.overview()
+            where = dict(port='clean-voice', svc='troubleshoot', modem='clean-voice', link='network', rf='clean-voice', fne='troubleshoot', sites='network', data='first-rekey', kmf='keys', radio='first-rekey', rekey='first-rekey')
+            for c in o['chain']:
+                add({'ok': True, 'fail': False}.get(c['state']), '%s: %s' % (c['title'], c['detail']), where.get(c['id'], 'troubleshoot'), c['fix'])
+            if o['quality']:
+                b = o['quality'][-1]['ber']
+                add(b <= 1, 'Last error rate %.1f%%' % b, 'clean-voice', 'Tune until it stays under 1%.')
+            for a in o['audit']:
+                add(False if a['state'] == 'fail' else None, a['text'], 'troubleshoot')
+        if 'fne' in need:
+            t = self.read_conf('fne')
+            add(self.over_ip() or None, 'Rekeying over IP is ' + ('on' if self.over_ip() else 'off. Only needed if the radio uses a KMF IP address'), 'rekey-over-ip')
+            add(yamlform.get(t, 'system.restAddress') == '127.0.0.1', 'DVM control port is closed to the network', 'troubleshoot', 'Set system.restAddress to 127.0.0.1 under Settings.')
+        bad = [f for f in os.listdir(self.conf) if os.path.isfile(self.p(f)) and os.stat(self.p(f)).st_mode & 0o077]
+        add(not bad, 'Settings and keys are private to DVM Manager', 'keys', 'These can be read by others: ' + ', '.join(bad))
+        hide = lambda s: re.sub(r'\b\d{1,3}(\.\d{1,3}){3}\b', '[address]', re.sub(r'(?i)\b(radio|RID|llId|RSI|KMF ID)( = | )\d+', r'\1\2[id]', s))
+        for r in out:
+            if r['text'].startswith('Radios cleared') and r['state'] == 'pass':
+                r['text'] = 'Radios cleared to rekey: %d' % len([x for x in self.radios_list() if x['ready']])
+            r['text'], r['fix'] = hide(r['text']), hide(r['fix'])
+        for host in {str(yamlform.get(self.read_conf('host'), 'network.address') or '')} - {'', '127.0.0.1'}:
+            for r in out:
+                r['text'] = r['text'].replace(host, '[address]')
+        n = lambda s: len([r for r in out if r['state'] == s])
+        L = ['DVM Manager deployment check', time.strftime('%Y-%m-%d %H:%M'), 'Hardware: ' + (sysi['model'] or u.machine), *([chan] if chan else []),
+             '%d pass, %d fail, %d not yet' % (n('pass'), n('fail'), n('not yet')), '']
+        for r in out:
+            L.append('[%s] %s (guide: %s)' % (r['state'].upper(), r['text'], r['guide']) + ('\n    Fix: ' + r['fix'] if r['fix'] and r['state'] != 'pass' else ''))
+        L += ['', 'Helping with this? Read manager/AGENTS.md in the repo first. Fix the first FAIL before the rest.']
+        return dict(rows=out, text='\n'.join(L))
+
     def extras(self):
         return tuple(w for w in ('bridge', 'patch') if w in (self.settings.get('extras') or []))
 
@@ -44,6 +114,8 @@ class More:
             self.save_settings()
 
     def job(self, name, want=()):
+        if name not in jobs.JOBS:
+            raise UserError('Unknown job.')
         if self.jobs.status(name)['running']:
             raise UserError('That is already running.')
         try:
@@ -147,8 +219,9 @@ class More:
             if not new.get('password') or new['encrypted'] and not new.get('presharedKey'):
                 raise UserError('It needs a password' + (' and a 64 character link key.' if new['encrypted'] else '.'))
             new.setdefault('presharedKey', '0' * 64)
-            rows[i:i + 1 if have else None] = [new] if have else []
-            if not have:
+            if have:
+                rows[i] = new
+            else:
                 rows.append(new)
         txt = lambda v: ('true' if v else 'false') if isinstance(v, bool) else str(v) if isinstance(v, (int, float)) else '"%s"' % v
         body = []
@@ -261,6 +334,10 @@ class More:
             raise UserError('That program does not run on this machine.')
         if safe_only and control.BY[cid][8]:
             raise UserError('This access token may not run that command.')
+        m = re.match(r'/(p25|dmr|nxdn)/', paths[0])
+        if m and side == 'host' and not yamlform.get(self.read_conf('host'), 'protocols.%s.enable' % m.group(1)):
+            # dvmhost crashes on some of these when the mode is off
+            raise UserError('%s is not enabled at this site.' % m.group(1).upper())
         self.connect()
         cli = self.fne if side == 'fne' else self.host
         out = cli.get(paths[0]) if method == 'GET' else cli.put(paths[0], body)
