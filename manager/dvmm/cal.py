@@ -147,7 +147,8 @@ class Cal:
         if offset is not None:
             self._go(offset, 'f'); time.sleep(0.1)
         if on:
-            self.send('P'); time.sleep(0.15); self.send(' ')
+            # P turns duplex on, which one-antenna firmware refuses; ) turns it back off
+            self.send('P'); time.sleep(0.15); self.send(')'); time.sleep(0.15); self.send(' ')
             if not self._until(lambda: self.tx_since):
                 raise ValueError('The board did not start transmitting.')
 

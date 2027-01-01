@@ -77,6 +77,18 @@ While the board is keyed in calibration, DVM runs it at full power. Saving does 
 - The error rate on **Diagnose** stays under 1%.
 - The parrot talkgroup sounds clean. That also proves the radio hears the board.
 
+## Does the radio hear the board at all?
+
+1. Put the radio on a clear channel with the board's frequency, NAC 659 (293 hex) and talkgroup 1.
+2. Open **All tools**, press **Start**, **P25 1011 Hz pattern**, then **Transmit**.
+3. You should hear a steady tone. Press **Stop transmitting**, then **Finish**.
+
+| Radio does this | Problem |
+|---|---|
+| Light on, clean tone | The signal path is good. If normal use fails, raise **RF power** on **Channel**, because this test runs at full power. |
+| Light on, garbled or no tone | The board is off frequency. Calibrate it. |
+| Nothing | Antenna, wrong jack, or the board's transmitter |
+
 ## If it does not work
 
 | You see | Likely cause |

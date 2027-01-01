@@ -4,7 +4,7 @@
 set -euo pipefail
 DVM_REPO=https://github.com/DVMProject/dvmhost
 DVM_COMMIT=a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c   # release 2026-11-28
-FIXES=2   # raise this when fixes/ changes, here and in dvmm/jobs.py
+FIXES=3   # raise this when fixes/ changes, here and in dvmm/jobs.py
 HERE=$(cd "$(dirname "$0")" && pwd)
 ALL='dvmfne dvmhost dvmbridge dvmpatch'
 JOB=${1:-}; BIN=/opt/dvm/bin; WORK=/var/lib/dvm-build

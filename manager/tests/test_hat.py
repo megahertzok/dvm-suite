@@ -64,6 +64,8 @@ class Hat(threading.Thread):
                     self.say(0x7F, bytes([cmd, 1]))
                 elif cmd == 0x31:
                     self.sent.append(body[1:])
+                elif cmd == 0x02 and not body[0] & 0x80:      # one-antenna firmware refuses duplex
+                    self.say(0x7F, bytes([cmd, 2]))
                 else:
                     if cmd == 0x02:
                         self.config, self.keyed, self.p25 = body, False, body[3] == 2
@@ -131,10 +133,12 @@ try:
     ok('the FNE accepted the registration', until(lambda: seen('registration ACCEPT')))
     ok('dvmhost says it is transmitting', until(lambda: seen('transmitting network PDU')))
     time.sleep(3)
-    got = [x for x in (air('read', f.hex()) for f in hat.sent if len(f) >= 60 and any(f)) if x.startswith('fmt')]
+    got = [x for x in (air('read', f.hex()) for f in hat.sent if len(set(f)) > 1) if x.startswith('fmt')]
+    ok('the request is acknowledged first', got and got[0].startswith('fmt=03') and 'llid=48207 out=1' in got[0], got)
     ok('the board was really given the answer to send', any('sap=20 llid=48207 out=1 type=4' in x for x in got), dict(frames=[len(f) for f in hat.sent], packets=got))
     print('     on the air: ' + '; '.join(got))
-    ok('sent once, and the radio\'s own request is not repeated', len(got) == 1, got)
+    ok('each sent once, and the radio\'s own request is not repeated', len(got) == 2, got)
+    ok('the lead-in is the sync pattern', hat.sent[0] == b'\x77' * 25, hat.sent[0].hex())
 
     # ---- calibration -------------------------------------------------------
     F, ERR = 450150000, 415            # this board hears 450.150 MHz at 450.150415

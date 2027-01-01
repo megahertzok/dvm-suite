@@ -18,7 +18,7 @@ Someone sent you this file because they are installing, using or fixing DVM Mana
 |---|---|
 | Purpose | Web manager for DVMProject (`dvmhost`, `dvmfne`, `dvmbridge`, `dvmpatch`) |
 | Language | Python 3 standard library, plus `python3-cryptography`. One HTML page, no build step. |
-| DVM version | Pinned to commit `a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c` (2026-11-28), with two fixes. See below. |
+| DVM version | Pinned to commit `a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c` (2026-11-28), with three fixes. See below. |
 | Target | 64-bit Raspberry Pi OS, Debian or Ubuntu, with systemd |
 | Web page | HTTPS on TCP 8443, self-signed certificate |
 | Runs as | User `dvm`, not root |
@@ -92,19 +92,20 @@ If one is broken, fix it before anything else.
 | Key messages fail, voice is fine | Error rate over 1% | The error rate on Channel |
 | Ready to rekey, but nothing arrives | Data is off for the channel, or the radio is using IP | The log, while requesting |
 | Fails to decrypt | UKEK in the radio is from an older load sheet | Compare the key ID in the radio with the load sheet |
-| Radio says "reg failed", and the log repeats registration ACCEPT | A DVM build without fix 2 below, so nothing is sent on a simplex board | Help, Check deployment shows the DVM build red |
+| Radio says "reg failed", and the log repeats registration ACCEPT | A DVM build without fixes 2 and 3 below | Help, Check deployment shows the DVM build red |
 | Rekeying stopped after a power cut | Nobody signed in | Diagnose shows Keys locked |
 | Site will not link | UDP 62031 is blocked, or an old join code | The site's log |
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
 
-## Three DVM bugs it works around
+## Four DVM bugs it works around
 
 All are in release 2026-11-28. The patches are in `fixes/`. When one changes, raise `FIXES` in `dvm-job` and `BUILD` in `dvmm/jobs.py`, so the page offers a rebuild.
 
 1. **The FNE stops when it answers a radio's IP data.** `Assembler::assemble()` asserts that user data is not null, but an acknowledgment has none. Release builds keep the assert. `fixes/1-fne-ip-data-crash.patch` removes that one line. The code after it already handles null.
 2. **dvmhost sends no data on a simplex board.** `Data::writeRF_PDU()` queues the packet only when `system.duplex` is true, but the log says "transmitting network PDU" either way. Every registration answer, acknowledgment and key message is lost, so no rekey can work. Voice is not affected. `fixes/2-simplex-data-transmit.patch` always queues it, and keeps local repeat for duplex only. `tests/test_hat.py` proves it with a pretend board.
-3. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
+3. **The FNE never acknowledges a conventional data registration.** The request is a confirmed packet, so the radio waits for a link-layer ACK, resends the same packet (an APX tries 4 times, 3.3 s apart, by default), then says "reg failed". DVM sends that ACK for trunked registration but not here. `fixes/3-registration-ack.patch` adds it.
+4. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
 
 ## Seen working on real hardware
 

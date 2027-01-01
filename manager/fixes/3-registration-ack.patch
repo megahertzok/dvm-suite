@@ -1,0 +1,38 @@
+diff --git a/src/fne/network/callhandler/packetdata/P25PacketData.cpp b/src/fne/network/callhandler/packetdata/P25PacketData.cpp
+index 59d5d4c..d9ec9df 100644
+--- a/src/fne/network/callhandler/packetdata/P25PacketData.cpp
++++ b/src/fne/network/callhandler/packetdata/P25PacketData.cpp
+@@ -1592,6 +1592,19 @@ bool P25PacketData::processConvDataReg(RxStatus* status)
+     ConventionalRegistrationResult result = m_conventionalDataService.process(
+         status->pduUserData, status->pduUserDataLength, headerLlId, provisioning);
+ 
++    // the radio was just heard through this peer, so answers go back the same way; without
++    // this there is no route for the ACK, or for a deny
++    ConventionalLocation location;
++    location.peerId = status->peerId;
++    location.lastSeen = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
++    m_locationRegistry.updateConventional(registration.llId, location);
++
++    // a confirmed request needs its own link-layer ACK; the accept or deny that follows
++    // is a separate PDU, and without the ACK the radio resends the request and gives up
++    if (status->assembler.dataHeader.getFormat() == PDUFormatType::CONFIRMED && status->assembler.dataHeader.getAckNeeded()) {
++        write_PDU_Ack_Response(PDUAckClass::ACK, PDUAckType::ACK, status->assembler.dataHeader.getNs(), registration.llId, false);
++    }
++
+     if (result.decision == RegistrationDecision::DISCONNECTED) {
+         m_neighborCache.erase(registration.llId);
+         m_locationRegistry.erase(registration.llId, AccessMode::CONVENTIONAL);
+@@ -1599,13 +1612,6 @@ bool P25PacketData::processConvDataReg(RxStatus* status)
+         return true;
+     }
+ 
+-    if (result.decision == RegistrationDecision::ACCEPT) {
+-        ConventionalLocation location;
+-        location.peerId = status->peerId;
+-        location.lastSeen = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+-        m_locationRegistry.updateConventional(registration.llId, location);
+-    }
+-
+     // only the FNE emits the registration decision -- the host merely validates
+     // and forwards the request, so an ACCEPT always reflects installed state
+     uint8_t responseData[ConventionalRegistration::LENGTH];

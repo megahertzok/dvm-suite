@@ -31,6 +31,7 @@ The radio registers with the KMF first, then asks. Both show on **Rekeying** or 
 | You see | Do this |
 |---|---|
 | The radio says **reg failed** | It asked for an IP address and heard no answer. Check **Updates** for a newer DVM build, then check that the radio hears the board with the parrot. |
+| COS light, then PTT light on the hat, but the radio shows no signal | The hat answers and the radio does not hear it. Check the antenna (**TX** jack on a dual hat), then raise **RF power** on **Channel**. |
 | Used an IP address it was not given | Make the radio's address match the one under **Radios**. |
 | Asked over IP before registering | Check the KMF address and port in the codeplug. |
 | Did not ask for an answer | Check the OTAR profile. DVM stays quiet when a request says no reply is wanted. |
@@ -41,4 +42,4 @@ The KMF listens on UDP 64414. Do not forward that port from the internet. Radios
 
 ## Good to know
 
-DVM's 2026-11-28 release has two bugs that break this. One stops the FNE when a radio sends it IP data. The other keeps a simplex board from sending any data. DVM Manager fixes both when it builds DVM. A build you bring with `--binaries` needs the same fixes, from `manager/fixes`.
+DVM's 2026-11-28 release has three bugs that break this. One stops the FNE when a radio sends it IP data. One keeps a simplex board from sending any data. In the third, the FNE never acknowledges the radio's registration. DVM Manager fixes all three when it builds DVM. A build you bring with `--binaries` needs the same fixes, from `manager/fixes`.
