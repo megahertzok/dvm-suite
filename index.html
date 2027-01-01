@@ -43,9 +43,23 @@ footer a{color:var(--info)}
 
  <p class="lead">A web-based control plane and set of design references for a Digital Voice Modem (DVM) network — the open-source FNE core, dvmhost sites, Quantar/GTR stations, encryption, and trunking — built to sit close to how a Motorola P25 system behaves.</p>
 
- <div class="note"><b>Prototype / simulation.</b> These pages run a live in-browser simulation with sample data. Data models are shaped to map onto the real dvmfne REST + RPC API, but nothing here is connected to a live FNE yet. Not affiliated with the DVMProject or Motorola Solutions.</div>
+ <div class="note"><b>Mostly simulation.</b> DVM Center, the site manager and the diagrams run on sample data in your browser. <b>DVM Manager is the real one:</b> it runs on your Pi or server and controls the actual FNE, KMF and hotspot. Not affiliated with the DVMProject or Motorola Solutions.</div>
+
+ <div class="sec" id="machines">
+  <h2>Your machines</h2>
+  <div id="live-list"></div>
+  <form id="live-form"><input name="url" aria-label="Address" placeholder="https://192.168.1.50:8443" required><input name="mname" aria-label="Name" placeholder="Name, such as Bench"><button>Add</button></form>
+  <p id="live-msg" role="status">Saved in this browser only.</p>
+  <style>#live-list>div{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--edge)}#live-list a{color:var(--info)}#live-list a:first-child{color:var(--acc);font-weight:600;font-size:17px;flex:1 1 160px}#live-form{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}#live-form input{flex:1 1 200px}#live-form input,#machines button{background:var(--panel);color:var(--ink);border:1px solid var(--edge);border-radius:8px;padding:10px 12px;font:inherit}#machines button{cursor:pointer}#live-form button{background:var(--acc);color:#04150f;font-weight:600}#live-msg{color:var(--mute);font-size:13px;margin:8px 0 0}</style>
+ </div>
 
  <div class="grid">
+  <a class="card" href="manager-preview.html">
+   <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
+   <h3>DVM Manager</h3>
+   <p>Runs on the Pi or server. Troubleshooting first: a signal chain from board to rekey, live OTAR tracking, radios and UKEKs, hotspot tuning, firmware check, every FNE and dvmhost setting.</p>
+   <span class="tag">Real, with a sample preview</span>
+  </a>
   <a class="card" href="center.html">
    <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></div>
    <h3>DVM Center</h3>
@@ -91,5 +105,6 @@ footer a{color:var(--info)}
   DVM / dvmhost / dvmfne are part of the open-source <a href="https://github.com/DVMProject">DVMProject</a>; the example configs under <code>cfg/</code> are the project's own samples, included here for reference. P25 and ASTRO 25 are terms of Motorola Solutions. This project is independent and unaffiliated.
  </footer>
 </div>
+<script src="live.js"></script>
 </body>
 </html>

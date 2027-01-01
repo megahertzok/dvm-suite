@@ -192,6 +192,7 @@ pre .c{color:#6b7a88}pre .k{color:#7fb0f0}pre .v{color:#d6b36b}
   </aside>
   <div class="backdrop" id="bd"></div>
   <div class="main">
+   <div id="live-strip" style="padding:8px 20px;font-size:13px;color:var(--mute);background:var(--panel);border-bottom:1px solid var(--edge)"></div><style>#live-strip a{color:var(--acc);font-weight:600}</style>
     <div class="top">
       <button class="menub" id="menub" aria-label="Menu"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="crumb" id="crumb"></div><div style="flex:1"></div>
@@ -902,5 +903,6 @@ clock();setInterval(clock,1000);
 render();startSim();
 }
 </script>
+<script src="live.js"></script>
 </body>
 </html>

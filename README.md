@@ -4,17 +4,20 @@ Web-based management and design tools for a [DVMProject](https://github.com/DVMP
 
 **Live site:** _enabled via GitHub Pages — see the repo's Pages settings for the URL._
 
-> ⚠️ **Prototype / simulation.** Every page runs a live in-browser simulation seeded with sample data. The data models are shaped to map onto the real `dvmfne` REST + RPC API, but nothing here is connected to a live FNE yet. Not affiliated with the DVMProject or Motorola Solutions.
+> **DVM Manager is real.** It runs on your Pi or server and controls the actual FNE, KMF and hotspot. The other pages are still an in-browser simulation with sample data. Not affiliated with the DVMProject or Motorola Solutions.
 
 ## Pages
 
 | File | What it is |
 |------|------------|
 | [`index.html`](index.html) | Landing page / launcher |
+| [`manager/`](manager/README.md) | **DVM Manager**: the real web interface, with installer. [`manager-preview.html`](manager-preview.html) is the same page with sample data |
 | [`center.html`](center.html) | **DVM Center** — the unified console (ops, dispatch, map, sites, radios, talkgroups, recordings, alarms & emergency, messaging, reports/CDR, KMF/OTAR, users + passkeys, FNE/host config, P25 system parameters, zones, cluster & updates) |
 | [`site.html`](site.html) | **dvmhost site manager** — on-box interface for a single RF site |
 | [`system-map.html`](system-map.html) | Interactive map of the ~26 DVMProject repositories |
 | [`connect.html`](connect.html) | How subscribers connect (DVM modems, Quantar/GTR over V.24 DFSI or IP, DIUs, full-trunking builds) |
+
+Add your machines under **Your machines** on the landing page. DVM Center and the site manager then link each page to the matching live one (`live.js`).
 
 ## Sample data
 

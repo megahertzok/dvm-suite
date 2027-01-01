@@ -95,10 +95,11 @@ textarea{width:100%;background:#0a0e13;border:1px solid var(--edge);border-radiu
   <aside class="side" id="side">
     <div class="brand"><div class="logo">▤</div><div><b>dvmhost</b><span id="hostname">okc-dvmhost</span></div></div>
     <nav id="nav"></nav>
-    <div class="foot"><a href="https://claude.ai/artifact/PMcSm7eGJV7hVzT6KRMC6F">↑ DVM Center (fleet)</a></div>
+    <div class="foot"><a href="center.html">↑ DVM Center (fleet)</a></div>
   </aside>
   <div class="backdrop" id="bd"></div>
   <div class="main">
+   <div id="live-strip" style="padding:8px 20px;font-size:13px;color:var(--mute);background:var(--panel);border-bottom:1px solid var(--edge)"></div><style>#live-strip a{color:var(--acc);font-weight:600}</style>
     <div class="top">
       <button class="menub" id="menub" aria-label="Menu"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div><h1 id="ttl">Dashboard</h1><div class="sub" id="sub">OKC-Metro site · dvmhost R06A</div></div>
@@ -400,5 +401,6 @@ $('#clock').textContent=hms(now());
 render();startSim();
 }
 </script>
+<script src="live.js"></script>
 </body>
 </html>

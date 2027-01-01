@@ -1,0 +1,260 @@
+"""Turns dvmfne and dvmhost log lines into things a person can troubleshoot with:
+rekey attempts, radio activity, signal quality and recent faults.
+
+Every pattern here is written against the log calls in dvmhost a5ccc51.
+"""
+import collections, datetime, glob, os, re, threading, time
+
+HEAD = re.compile(r'^([DIWEF]): (\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d\.\d+)\s+(?:\((\w+)\))?\s*(.*)$')
+KMM = 'KMM (Key Management Message)'
+
+# (pattern, step id, state, title, what to do). First match wins.
+OTAR = [
+    (r'CONV_DATA_REG|registration ACCEPT, llId = (?P<rid>\d+)', 'register', 'ok', 'Radio registered for data', ''),
+    (r'registration DENY, llId = (?P<rid>\d+), reason = \d+ \((?P<why>.*?)\)', 'register', 'fail', 'Data registration refused: {why}',
+     'Check that this radio is in the Radios list and enabled, and that its IP setting matches.'),
+    (r'rekey denied; RID (?P<rid>\d+) has no key policy entry', 'allowed', 'fail', 'Radio is not in the radio list',
+     'Add this radio ID under Radios and turn on "Can rekey".'),
+    (r'rekey denied; RID (?P<rid>\d+) disabled', 'allowed', 'fail', 'Radio is disabled', 'Enable it under Radios.'),
+    (r'rekey denied; RID (?P<rid>\d+) not rekeyable', 'allowed', 'fail', 'Radio is not allowed to rekey', 'Turn on "Can rekey" for it under Radios.'),
+    (r'no UKEK found for rekey request, llId = (?P<rid>\d+)', 'ukek', 'fail', 'KMF has no UKEK for this radio',
+     'Add a UKEK for this radio ID under Keys, then load the same key into the radio with your keyloader.'),
+    (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$\w+ \((?P<why>.*?)\), auth = (?P<auth>\d)', 'request', 'ok', 'Radio asked for a rekey', ''),
+    (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+)', 'warm', 'wait', 'Warm start sent, waiting on the radio', ''),
+    (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$20', 'warm', 'ok', 'Radio answered the warm start', ''),
+    (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$1E', 'ack', 'ok', 'Radio answered the rekey', ''),
+    (r'REKEY_ACK .*llId = (?P<rid>\d+), algId = \$\w+, kId = \$(?P<kid>\w+), status = \$00', 'key', 'ok', 'Key {kid} accepted', ''),
+    (r'REKEY_ACK .*llId = (?P<rid>\d+), algId = \$\w+, kId = \$(?P<kid>\w+), status = \$\w+ \((?P<why>.*?)\)\s*$', 'key', 'fail', 'Key {kid} rejected: {why}',
+     'If it says failed to decrypt, the UKEK in the radio is not the one under Keys. Show the load sheet and load it again.'),
+    (r'REKEY_CMD \(Rekey Command\), llId = \d+, kId = \$(?P<kid>\w+), RSI = (?P<rid>\d+), batch = (?P<why>\d+/\d+), keyCount = (?P<n>\d+)', 'send', 'wait',
+     'Sent {n} key(s), waiting on the radio', ''),
+    (r'CHANGEOVER_CMD.*RSI = (?P<rid>\d+)', 'change', 'wait', 'Told the radio to switch to the new keys', ''),
+    (r'CHANGEOVER_RSP.*llId = (?P<rid>\d+)', 'change', 'ok', 'Radio switched to the new keys', ''),
+    (r'Warm-Start acknowledgment timed out; beginning Rekey, RSI = (?P<rid>\d+)', 'warm', 'fail', 'Radio never answered the warm start',
+     'The radio may not be hearing the hotspot. Check signal and tuning, and check the UKEK matches.'),
+    (r'rekey transaction timed out, RSI = (?P<rid>\d+)', 'ack', 'fail', 'Radio never confirmed the keys',
+     'Check signal and tuning first. If the radio is close, compare the UKEK check values.'),
+    (r'no common AES TEK available for MAC, RSI = (?P<rid>\d+)', 'send', 'fail', 'No AES-256 voice key to send',
+     'Add at least one AES-256 voice key under Keys, and check the radio\'s allowed key list.'),
+    (r'aborting rekey, no KEK.*RSI = (?P<rid>\d+)', 'ukek', 'fail', 'No key to protect the rekey with', 'Add a UKEK for this radio under Keys.'),
+    (r'aborting rekey, no keys to keyload.*RSI = (?P<rid>\d+)', 'send', 'fail', 'No keys this radio is allowed to have',
+     'Check the allowed key list for the radio.'),
+    (r'aborting rekey, RID (?P<rid>\d+) has no key policy entry', 'allowed', 'fail', 'Radio is not in the radio list', 'Add it under Radios.'),
+    (r'invalid source/destination RSI, llId = (?P<rid>\d+).*kmfRSI = (?P<why>\d+)', 'request', 'fail', 'Radio is calling a different KMF ID',
+     'Set the KMF ID in the radio to {why}, or change the KMF ID under Network.'),
+    (r'(?P<why>invalid MAC|unsupported MAC type/algorithm|MAC TEK not found|MAC required for message type/MN|invalid/replayed message number), RSI = (?P<rid>\d+)',
+     'auth', 'fail', 'Message failed its security check: {why}', 'A shared voice key does not match between the radio and the KMF. Reload the keys by keyloader once.'),
+    (r'KMM NACK, RSI = (?P<rid>\d+).*?status = \$\w+ \((?P<why>.*?)\)', 'ack', 'fail', 'Radio refused: {why}', 'Compare the UKEK check values, then try again.'),
+    (r'NAK \(Negative Acknowledge\), llId = (?P<rid>\d+).*?status = \$\w+ \((?P<why>.*?)\)', 'ack', 'fail', 'Radio refused: {why}', 'Compare the UKEK check values, then try again.'),
+    (r'UNABLE_TO_DECRYPT.*llId = (?P<rid>\d+)', 'ack', 'fail', 'Radio could not decrypt the message', 'The radio is missing a key the KMF used. Compare check values.'),
+    (r'rekey request denied, llId = (?P<rid>\d+)', 'allowed', 'fail', 'KMF turned the request down', 'Look at the lines just above this one in the log.'),
+]
+OTAR = [(re.compile(p), a, b, c, d) for p, a, b, c, d in OTAR]
+
+CALL = re.compile(r'P25, (?:Private )?Call (Start|End), peer = (\d+).*?srcId = (\d+), dstId = (\d+)(?:, duration = (\d+))?.*?streamId = (\d+)')
+VOICE_RF = re.compile(r'P25 Voice Call, srcId = (\d+), dstId = (\d+)')
+HDU = re.compile(r'HDU \(Header Data Unit\), dstId = (\d+), algo = \$(\w+), kid = \$(\w+)')
+BER = re.compile(r'TDU \(.*?\), total frames: (\d+).*BER: ([\d.]+)%')
+DATACALL = re.compile(r'PDU \(Packet Data Unit\), (CONV_DATA_REG|KMM|ISP|ARP)')
+
+
+class Session:
+    def __init__(self, rid, at):
+        self.rid, self.started, self.updated, self.steps, self.raw = rid, at, at, [], []
+
+    def step(self, sid, state, title, fix, at):
+        self.updated = at
+        for s in self.steps:
+            if s['id'] == sid and s['state'] == 'wait' and sid != 'key':
+                s.update(state=state, title=title, fix=fix, at=at)
+                return
+        self.steps.append(dict(id=sid, state=state, title=title, fix=fix, at=at))
+
+    def result(self, now):
+        st = self.steps
+        if any(s['state'] == 'fail' for s in st):
+            bad = [s for s in st if s['state'] == 'fail'][-1]
+            later = st[st.index(bad) + 1:]
+            if not (later and any(s['id'] == 'ack' and s['state'] == 'ok' for s in later)):
+                return 'fail'
+        acked = any(s['id'] == 'ack' and s['state'] == 'ok' for s in st)
+        if acked and any(s['id'] == 'key' and s['state'] == 'ok' for s in st):
+            return 'ok'
+        if now - self.updated > 45:
+            return 'stalled'
+        return 'wait'
+
+    def view(self, now):
+        return dict(rid=self.rid, started=self.started, updated=self.updated, steps=self.steps,
+                    result=self.result(now), raw=self.raw[-60:])
+
+
+class Events:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.lines = {'fne': collections.deque(maxlen=4000), 'host': collections.deque(maxlen=4000)}
+        self.seq = 0
+        self.sessions, self.calls = collections.deque(maxlen=60), collections.deque(maxlen=100)
+        self.radios, self.quality = {}, collections.deque(maxlen=60)
+        self.last = {}       # named moments, e.g. last RF activity
+        self.current = None  # stream in progress on RF
+
+    @staticmethod
+    def stamp(d, t):
+        # DVM writes local time
+        return datetime.datetime.strptime(d + ' ' + t[:12], '%Y-%m-%d %H:%M:%S.%f').timestamp()
+
+    def feed(self, src, line):
+        m = HEAD.match(line)
+        with self.lock:
+            self.seq += 1
+            if not m:
+                self.lines[src].append(dict(n=self.seq, lvl='', at=None, tag='', text=line))
+                return
+            lvl, d, t, tag, text = m.groups()
+            at = self.stamp(d, t)
+            self.lines[src].append(dict(n=self.seq, lvl=lvl, at=at, tag=tag or '', text=text))
+            (self._fne if src == 'fne' else self._host)(at, lvl, tag or '', text)
+
+    def _session(self, rid, at, new=False):
+        for s in reversed(self.sessions):
+            if s.rid == rid:
+                if not new and at - s.updated < 120:
+                    return s
+                break
+        s = Session(rid, at)
+        self.sessions.append(s)
+        return s
+
+    def _fne(self, at, lvl, tag, text):
+        m = CALL.search(text)
+        if m:
+            kind, peer, src, dst, dur, stream = m.groups()
+            if kind == 'Start':
+                self.calls.append(dict(stream=stream, at=at, src=int(src), dst=int(dst), peer=int(peer), dur=None, live=True))
+            else:
+                for c in reversed(self.calls):
+                    if c['stream'] == stream:
+                        c.update(live=False, dur=int(dur or 0))
+                        break
+            self.radios.setdefault(int(src), {}).update(last=at, what='voice')
+            return
+        if 'Loaded' in text and 'crypto lookup table' in text:
+            self.last['keys_loaded'] = at
+            self.last.pop('keys_error', None)
+        elif 'EKC' in text and lvl == 'E' or 'crypto container' in text and lvl == 'E':
+            self.last['keys_error'] = text
+        if KMM not in text and 'PDU (Packet Data Unit)' not in text:
+            return
+        for rx, sid, state, title, fix in OTAR:
+            m = rx.search(text)
+            if not m:
+                continue
+            g = m.groupdict()
+            if not g.get('rid'):
+                return
+            rid = int(g['rid'])
+            if sid == 'register' and state == 'ok':
+                self.radios.setdefault(rid, {}).update(last=at, what='data', registered=at)
+                return
+            fmt = {k: v or '' for k, v in g.items()}
+            plain = re.match(r'^[A-Z_]+ \((.+?)\)?$', fmt.get('why', ''))
+            if plain:
+                fmt['why'] = plain.group(1).lower()
+            # a repeated Hello inside one exchange is the radio retrying
+            s = self._session(rid, at)
+            if sid == 'request' and any(x['id'] != 'request' for x in s.steps):
+                s = self._session(rid, at, new=True)
+            if sid == 'key' and not any(x['id'] == 'ack' for x in s.steps):
+                # the warm start answer carries a status for its throwaway key
+                sid, title = 'tempkey', 'Temporary key accepted' if state == 'ok' else 'Radio rejected it: {why}'
+            s.step(sid, state, title.format(**fmt), fix.format(**fmt), at)
+            s.raw.append(text)
+            self.radios.setdefault(rid, {}).update(last=at, what='rekey')
+            return
+
+    def _host(self, at, lvl, tag, text):
+        if lvl in 'EF':
+            self.last['host_error'] = (at, text)
+        if 'Modem Ready' in text:
+            self.last['modem_ready'] = at
+            self.last.pop('modem_error', None)
+        elif tag == 'MODEM' and lvl in 'EF':
+            self.last['modem_error'] = (at, text)
+        if tag == 'NET':
+            if lvl == 'E' or 'NAK' in text:
+                self.last['net_error'] = (at, text)
+        m = VOICE_RF.search(text)
+        if m:
+            self.last['rf'] = at
+            self.current = dict(src=int(m.group(1)), dst=int(m.group(2)))
+            self.radios.setdefault(int(m.group(1)), {}).update(last=at, what='voice')
+            return
+        m = HDU.search(text)
+        if m and self.current:
+            self.current.update(alg=m.group(2), kid=m.group(3))
+        m = BER.search(text)
+        if m:
+            self.last['rf'] = at
+            c, self.current = self.current or {}, None
+            self.quality.append(dict(at=at, ber=float(m.group(2)), frames=int(m.group(1)), **c))
+            return
+        if tag == 'RF' and DATACALL.search(text):
+            self.last['rf'] = self.last['rf_data'] = at
+
+    # ---- read side -------------------------------------------------------
+    def log(self, src, after=0, limit=600):
+        with self.lock:
+            rows = [r for s in ((src,) if src in self.lines else self.lines) for r in
+                    (dict(r, src=s) for r in self.lines[s] if r['n'] > after)]
+            rows.sort(key=lambda r: r['n'])
+            return rows[-limit:]
+
+    def rekeys(self):
+        now = time.time()
+        with self.lock:
+            return [s.view(now) for s in reversed(self.sessions)]
+
+
+class Tailer(threading.Thread):
+    """Follows the newest DVM log file for one program, across day changes."""
+
+    def __init__(self, events, src, pattern):
+        super().__init__(daemon=True)
+        self.events, self.src, self.pattern = events, src, pattern
+        self.path, self.pos, self.buf = None, 0, b''
+
+    def poll(self):
+        files = [f for f in glob.glob(self.pattern) if 'activity' not in f]
+        if not files:
+            return
+        newest = max(files, key=os.path.getmtime)
+        if newest != self.path:
+            if self.path and os.path.exists(self.path):
+                self._read()
+            self.path, self.buf = newest, b''
+            self.pos = max(0, os.path.getsize(newest) - 2_000_000)
+            if self.pos:
+                with open(newest, 'rb') as f:
+                    f.seek(self.pos); f.readline(); self.pos = f.tell()
+        self._read()
+
+    def _read(self):
+        if os.path.getsize(self.path) < self.pos:
+            self.pos = 0
+        with open(self.path, 'rb') as f:
+            f.seek(self.pos)
+            data = f.read()
+            self.pos = f.tell()
+        *lines, self.buf = (self.buf + data).split(b'\n')
+        for ln in lines:
+            if ln.strip():
+                self.events.feed(self.src, ln.decode('utf-8', 'replace').rstrip())
+
+    def run(self):
+        while True:
+            try:
+                self.poll()
+            except OSError:
+                pass
+            time.sleep(0.5)
