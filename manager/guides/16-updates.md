@@ -48,7 +48,15 @@ Every flash saves a copy first. They are listed under **Saved hat firmware**, an
 
 ### If the loader does not answer
 
-Some hats do not connect pins 20 and 21. Bridge the two pads marked BOOT or J1 while you press **Flash**, and remove the bridge afterward.
+On an MMDVM_HS_Dual_Hat rev 1.3, bridge the two **JP1** pads with solder. That ties the chip's BOOT1 pin to ground. The Pi controls BOOT0 itself. If the 2x3 BOOT header is fitted, you can leave JP1 open and put a jumper on BOOT1 to ground (0) instead. Leave BOOT0 without a jumper.
+
+On the original design JP1 can stay bridged if the hat is only used on a Pi. One clone maker says to open it again after flashing, so do that if the hat does not start.
+
+Other hats may mark the pads J1. Power the Pi off before you solder.
+
+### Dual hats on one frequency
+
+In bench mode a dual hat uses only its first radio, the one that transmits in duplex. Put the antenna on the jack marked **TX**. The RX jack is not used.
 
 ### Which boards
 

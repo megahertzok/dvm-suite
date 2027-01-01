@@ -127,7 +127,7 @@ def main(do, what, port):
             if rc == 0 and 'Device ID' in out:
                 break
         else:
-            raise Stop('The board\'s loader did not answer, so nothing was changed. Some hats need the two BOOT or J1 pads bridged while flashing. (%s)' % last(out))
+            raise Stop('The board\'s loader did not answer, so nothing was changed. Many hats need the two JP1 pads (J1 on some) bridged to flash. (%s)' % last(out))
         chip = re.search(r'Device ID\s*:\s*0x([0-9a-fA-F]+) \((.*)\)', out)
         print('Chip: ' + (chip.group(2) if chip else 'unknown'), flush=True)
         if not chip or chip.group(1).lower() not in ('0410', '410'):
