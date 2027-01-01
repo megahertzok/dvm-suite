@@ -1,0 +1,25 @@
+# Runs every DVM Manager test against the DVM release it ships with.
+name: DVM Manager tests
+on:
+  push:
+    paths: ['manager/**', '.github/workflows/tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which DVM release
+        id: dvm
+        run: echo "commit=$(sed -n 's/^DVM_COMMIT=\([0-9a-f]*\).*/\1/p' manager/dvm-job)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: dvm-bin
+          key: dvm-${{ steps.dvm.outputs.commit }}-${{ hashFiles('manager/tools/build.sh', 'manager/tests/radio.cpp') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: manager/tools/build.sh "${{ steps.dvm.outputs.commit }}" dvm-bin
+      - run: manager/tools/test.sh dvm-bin

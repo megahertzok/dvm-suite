@@ -1,78 +1,63 @@
 # DVM Manager
 
-Web interface for `dvmhost`, `dvmfne` and its KMF. It runs on the Pi or server itself, and it is built for troubleshooting first. No trunking needed.
+A web page that installs, sets up and troubleshoots a [DVMProject](https://github.com/DVMProject) radio system. Install it first. It installs the FNE, KMF, dvmhost, bridge and patch for you.
 
-Tested against the real `dvmfne` and `dvmhost` (commit a5ccc51) with a simulated modem. **Not yet tested with a real board or radio.**
+Built on DVMProject's work, but separate from it and unofficial. See [CREDITS.md](../CREDITS.md).
 
-## Install on a Pi with a hotspot hat
+**State of testing:** passes its tests against the real DVM programs, with a pretend radio. Not yet tested on a real Pi, board or radio.
 
-Use a Pi 4 or newer with 64-bit Raspberry Pi OS.
+## Install
+
+On 64-bit Raspberry Pi OS, Debian or Ubuntu:
 
 ```bash
+sudo apt install -y git
 git clone -b dvm-manager https://github.com/megahertzok/dvm-suite
 cd dvm-suite/manager
-sudo ./install.sh --uart
-sudo reboot
+sudo ./install.sh
 ```
 
-The repo is private, so git asks for a GitHub sign-in. Use a read-only access token as the password, not your GitHub password. Drop `-b dvm-manager` once this is merged.
+The repo is private for now, so git asks for a sign-in. Use a read-only access token as the password.
 
-Building DVM is the slow part. At the end it prints an address and a setup code. Open the address, accept the certificate warning, and pick a password.
+It prints an address and a setup code. Open the address and follow the page. Full steps are in [Install on a Pi or server](guides/02-install.md).
 
-On a server with no radio, use `sudo ./install.sh --local-only`. Open UDP 62031 to your sites. Reach the web page through an SSH tunnel.
+## Guides
 
-## First rekey on the bench
-
-1. Setup: choose **Everything**, then enter a frequency you are licensed for.
-2. **Channel**, then **Identify the board**. It must say DVM firmware. See below if it does not.
-3. **Diagnose**: key up a radio. Adjust the receive offset until errors stay under 1%.
-4. **Keys**: add a throwaway voice key.
-5. **Radios**, then **Add a radio**. Load the UKEK it shows with KFDtool, and set both RSIs.
-6. In the codeplug: same KMF ID, packet data on for the channel, OTAR on.
-7. Request a rekey from the radio and watch **Rekeying**.
-
-Use a spare radio. A rekey changes the keys inside it.
-
-## Which firmware is on my board?
-
-**Identify the board** asks it in both languages:
-
-| Answer | Meaning |
+| Guide | Covers |
 |---|---|
-| DVM firmware | Good. Protocol 3 or higher is current enough. |
-| Stock MMDVM firmware | Works, but DVM cannot use it. Flash it. |
-| No answer | Not seated, serial port not freed, or blank. |
+| [Start here](guides/01-start-here.md) | The pieces, how to lay out one site or many, and the words |
+| [Install](guides/02-install.md) | First machine to finished setup |
+| [Get clean voice first](guides/03-clean-voice.md) | Board check, tuning, calibration |
+| [Your first rekey](guides/04-first-rekey.md) | Keys, keyloader, codeplug, and the rekey itself |
+| [Rekey over IP](guides/05-rekey-over-ip.md) | For radios with a KMF IP address |
+| [Keys](guides/06-keys.md) | Changing keys, lost radios, how keys are protected |
+| [When something is wrong](guides/07-troubleshoot.md) | Reading Diagnose, logs, and unidentified messages |
+| [V.24](guides/08-v24.md) | Quantar and GTR |
+| [Several machines](guides/09-suite.md) | The suite, adding machines, moving the FNE |
+| [Bridge and patch](guides/10-bridge-patch.md) | Analog audio, and linking talkgroups |
+| [Talkgroups and sites](guides/11-network.md) | Talkgroups, sites, other networks, direct commands |
+| [Integrations](guides/12-integrations.md) | MQTT, syslog and the API |
+| [What it cannot do yet](guides/13-limits.md) | Known gaps |
+| [Check a deployment](guides/14-check-deployment.md) | Grade a setup, and get help from a person or an AI |
 
-Flashing is done by hand for now, because the command depends on the board and the Pi. Follow [dvmfirmware-hs](https://github.com/DVMProject/dvmfirmware-hs). Match the build to the board name printed on it, for example `mmdvm-hs-hat` or `mmdvm-hs-hat-dual`. One warning: the upstream command for newer Raspberry Pi OS ends in `-520`, which looks like a typo for `-532`. Check before you use it.
+## What it may do on your machine
 
-## How keys are protected
+The web page runs as its own user, not as root. Its sudo rule allows only these:
 
-- Keys live in `/etc/dvm/key_container.ekc`, an encrypted KFDtool container.
-- DVM wants that file's password in its config in the clear. Here the config on the card only has a placeholder.
-- The real password is sealed with AES-256-GCM under your sign-in password (`vault.json`).
-- After you sign in, the working config is written to `/run/dvm`, which is memory. Power off and it is gone.
-- Until you sign in after a power cut, voice works and rekeying does not.
-- **There is no password reset.** Lose it and the keys are gone. Keep an export.
+- start, stop and restart the four DVM programs
+- run three fixed jobs in [dvm-job](dvm-job): install DVM, free the Pi's serial port, and reboot
 
-Someone with root on a running, unlocked machine can still read the keys. If you use swap, encrypt it or turn it off.
-
-## Moving the FNE to a server later
-
-1. **System**, then **Download backup**.
-2. Install on the server and restore the FNE from that file.
-3. On the server: **Network**, then **Connect another site**, to get a join code.
-4. On the Pi: **Network**, then **Move the FNE to a server**, and paste it.
-
-## Known gaps
-
-- The KMF cannot push a rekey. Stock DVM waits for the radio to ask.
-- No calibration tones or firmware flashing from the page yet. `dvmhost --cal` still does the tones.
-- One sign-in, no separate users. No alerts.
+The FNE gets one network right so it can make its tunnel for rekeying over IP.
 
 ## Tests
 
 ```bash
 python3 tests/test_tracker.py
 python3 tests/test_board.py
-python3 tests/test_live.py /folder/with/dvmfne-and-dvmhost
+python3 tests/test_live.py  /folder/with/dvm-programs
+sudo python3 tests/test_suite.py /folder/with/dvm-programs /path/to/radio
 ```
+
+`tests/radio.cpp` is the pretend radio. Its first lines say how to build it.
+
+For how the code fits together, read [AGENTS.md](AGENTS.md).

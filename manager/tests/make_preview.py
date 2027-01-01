@@ -28,18 +28,23 @@ host+=[(-60,'I','P25, PDU (Packet Data Unit), KMM (Key Management Message), bloc
 for n,r in (('FNE',fne),('HOST',host)):
     open(D+'/log/'+f(n),'a').write('\n'.join(T.lines(now,sorted(r,key=lambda x:x[0])))+'\n')
 time.sleep(3)
-o={k:api(k) for k in ('hello','overview','rekeys','radios','keys','channel','network','files')}
+o={k:api(k) for k in ('hello','overview','rekeys','radios','keys','channel','network','files','system','link','feeds','control','peers','help','report','unknown')}
+for w in ('bridge','patch'): o['extra:'+w]=api('extra',which=w)
+N=time.time(); o['hello']['hub']=True; o['system'].update(installed=['fne','host'],model='Raspberry Pi 4 Model B',pi=True,uart=True)
+for w in ('bridge','patch'): o['extra:'+w]['installed']=w=='patch'
+o['hub']=dict(on=True,nodes=[dict(id='a'*12,name='SERVER',online=True,seen=N,info=dict(role='fne',model='x86_64',services=dict(fne=True),installed=['fne'])),dict(id='b'*12,name='TOWER',online=True,seen=N,info=dict(role='host',model='Raspberry Pi 4 Model B',services=dict(host=True),installed=['host'])),dict(id='c'*12,name='raspberrypi',online=True,seen=N,info=dict(model='Raspberry Pi 4 Model B',services={},installed=[]))])
+o['unknown']['rows']=[dict(src='host',at=N-300,tag='RF',text='P25, TSDU (Trunking System Data Unit), unhandled LCO, mfId = $90, lco = $3C',raw=['0000:  3C 90 00 1A 00 BC 4F 00 00 00 7E 21'])]
 o['log']=api('log',after=0); o['log']['rows']=[r for r in o['log']['rows'] if r['lvl']!='D'][-260:]
 o['settings:host']=api('settings',which='host'); o['settings:fne']=api('settings',which='fne')
 for c in o['overview']['chain']:
     if c['id']=='port': c.update(state='ok',detail='Serial port /dev/ttyAMA0 is there and usable.',fix='',go='')
     if c['id']=='modem': c.update(state='ok',detail='Board answers. Firmware protocol 4, tuned to 441.01230 MHz receive, 441.01230 MHz transmit.',fix='')
-o['channel'].update(nomodem=False,rxTuning=-200,txTuning=-200,power=10); o['now']=time.time()
+o['channel'].update(nomodem=False,rxTuning=-200,txTuning=-200,power=10); o['now']=time.time(); o['cal']='I: (MODEM) Modem Ready [Calibration Mode]\nI: (CAL) P25 BER Test\nI: (CAL) P25 TDU, BER: 0.412% (5/1212)\nI: (CAL) P25 TDU, BER: 0.330% (4/1212)\n'
 s=json.dumps(o,separators=(',',':'))
 s=re.sub(r'("path":"[^"]*(?:assword|resharedKey)"[^}]*?"value":")[^"]*',r'\1sample',s).replace(''+D+'/etc','/etc/dvm').replace(''+D+'/log','/var/log/dvm').replace('</','<\\/')
 shim='''<div class="demo">Sample data. Nothing here is connected to a radio, and buttons only pretend.</div><script>{const D=%s,dt=Date.now()/1000-D.now;(function f(o){for(const k in o)typeof o[k]==='object'&&o[k]?f(o[k]):/^(at|started|updated|last|now)$/.test(k)&&typeof o[k]==='number'&&o[k]>1e9&&(o[k]+=dt)})(D);
 const rnd=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>b.toString(16).padStart(2,'0')).join('').toUpperCase(),sheets={};let kid=0xF010;
-window.DEMO=async(p,d={})=>{if(p==='settings')return structuredClone(D['settings:'+d.which]);if(p==='log')return{rows:d.after?[]:D.log.rows};if(D[p])return structuredClone(D[p]);
+window.DEMO=async(p,d={})=>{if(p==='settings')return structuredClone(D['settings:'+d.which]);if(p==='extra')return structuredClone(D['extra:'+d.which]);if(p==='cal/poll')return{running:true,tx:false,why:'',text:D.cal};if(p==='job')return{running:false,ok:true,failed:false,log:['Installed'],percent:100};if(p==='control/run')return{result:{units:[{id:48207,site:100001}],total:1}};if(p==='hub/invite')return{command:"curl -fsSk --pinnedpubkey 'sha256//sample' https://suite:8443/get/SUITE1.sample | sudo bash",code:'SUITE1.sample'};if(p==='tokens/add')return{token:'dvm_sample'};if(p==='log')return{rows:d.after?[]:D.log.rows};if(D[p])return structuredClone(D[p]);
 const R=D.radios.radios,r=R.find(x=>x.rid==d.rid);
 if(p==='radios/new'||p==='radios/newkek'||p==='radios/sheet'){if(p!=='radios/sheet'||!sheets[d.rid])sheets[d.rid]={rid:d.rid,key:rnd(32),kid:kid++,sln:61440,kcv:rnd(3),kmf:9999999};const s=sheets[d.rid];if(!r)R.push({rid:d.rid,alias:d.alias,ip:'',kids:d.kids||[],enabled:true,canRekey:true,ukek:s.kcv,todo:[],ready:true});else Object.assign(r,{ukek:s.kcv,enabled:true,canRekey:true,todo:[],ready:true});return s}
 if(p==='radios/delete')D.radios.radios=R.filter(x=>x!==r);if(p==='radios/retire')Object.assign(r,{enabled:false,canRekey:false,ukek:null,ready:false,todo:['Radio is disabled']});

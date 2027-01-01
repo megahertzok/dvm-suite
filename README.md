@@ -1,10 +1,22 @@
 # DVM Suite
 
-Web-based management and design tools for a [DVMProject](https://github.com/DVMProject) **P25 / DMR** radio network — an open-source Digital Voice Modem (DVM) system with an FNE core, dvmhost RF sites, Quantar/GTR stations, encryption (KMF/OTAR), and trunking. Built to sit close to how a Motorola P25 system behaves.
+Web tools to install, run and troubleshoot a [DVMProject](https://github.com/DVMProject) P25 or DMR radio network.
 
-**Live site:** _enabled via GitHub Pages — see the repo's Pages settings for the URL._
+**Built on DVMProject.** Their software does the radio work, and this puts a web page on it. DVM Suite is separate and unofficial. DVMProject and Motorola Solutions do not endorse or support it. See [CREDITS.md](CREDITS.md).
 
-> **DVM Manager is real.** It runs on your Pi or server and controls the actual FNE, KMF and hotspot. The other pages are still an in-browser simulation with sample data. Not affiliated with the DVMProject or Motorola Solutions.
+## Start here
+
+1. Install [DVM Manager](manager/README.md) on a Pi or server. It installs everything else from its web page.
+2. Follow the [guides](manager/guides). The same ones are inside the app, under **Help**.
+3. Using an AI assistant? Send it a link to [manager/AGENTS.md](manager/AGENTS.md). It tells any model how this works and how to check your setup.
+
+## What is real, and what is a demo
+
+**DVM Manager is real.** It controls an actual FNE, KMF and radio board, and one of them can look after the rest. The other pages are simulations that run in your browser with sample data.
+
+## Keeping up with DVM
+
+Once a day, GitHub checks whether DVMProject has a new release. If so, it compares the release with what the page covers, builds it, runs every test, and opens an issue that lists what to add. Machines stay on the release that passed until the page is updated.
 
 ## Pages
 
@@ -36,4 +48,4 @@ python3 -m http.server 8080
 ## Notes
 
 - Map tiles, remote fonts, downloads, and WebAuthn are simulated or drawn locally because the original artifact sandbox blocked them; on GitHub Pages some of those (e.g. real fonts) could be wired up later.
-- `DVM`, `dvmhost`, `dvmfne` are part of the open-source DVMProject (GPL). `P25` and `ASTRO 25` are terms of Motorola Solutions. This project is independent and unaffiliated.
+- Our code is [MIT](LICENSE). Some files come from DVMProject and keep their GPL. See [CREDITS.md](CREDITS.md).

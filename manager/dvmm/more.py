@@ -23,7 +23,11 @@ def _num(h):
 class More:
     # ---- installing ----------------------------------------------------------
     def system_info(self):
-        return dict(jobs.machine(), installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
+        try:
+            have = open(os.path.join(self.services.bindir, 'commit')).read().strip()
+        except OSError:
+            have = ''
+        return dict(jobs.machine(), update=bool(have and have != jobs.COMMIT), release=jobs.RELEASE, installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
 
     def brief(self):
         """What a joined machine tells its suite about itself. No secrets."""
@@ -105,7 +109,7 @@ class More:
         return tuple(w for w in ('bridge', 'patch') if w in (self.settings.get('extras') or []))
 
     def install(self, d):
-        want = [w for w in d.get('want') or [] if w in jobs.PROGRAMS]
+        want = self.jobs.installed() if d.get('update') else [w for w in d.get('want') or [] if w in jobs.PROGRAMS]
         if not want:
             raise UserError('Pick something to install.')
         self.job('install', want)

@@ -47,4 +47,6 @@ Use one machine for all of it. Choose a radio board and leave **Run the FNE and 
 | **Error rate** | The share of bits that arrived wrong. Under 1% is good. |
 | **Peer** | DVM's word for anything that logs in to the FNE. |
 
+The radio software is [DVMProject](https://github.com/DVMProject)'s work. DVM Suite is separate and unofficial.
+
 DVM is for hobby use. Its authors say it must never be used for public safety or life safety.

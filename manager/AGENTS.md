@@ -129,6 +129,17 @@ If a person gets one of these working, ask them to write it down here.
 
 Before you change it: never write a key, a UKEK or the key file password to disk in the clear, and never widen what an access token or the sudo rule can do without saying so. Run all four tests in `tests/`. If a feature changes, change its guide in the same commit.
 
+## Adopting a new DVM release
+
+`.github/workflows/dvm-release.yml` opens an issue for each new release. Work through it in this order.
+
+1. Read **What changed**. Add a control for each new command, and check the rekey log patterns in `dvmm/events.py`.
+2. Update the guides for anything that changed.
+3. Put the new commit in `dvm-job` and in `dvmm/jobs.py`, with its release date.
+4. Copy the new example files into `templates/`.
+5. Run `tools/upstream.py baseline` on the new source, so the next comparison starts from here.
+6. Run all the tests. Machines then offer the update under System.
+
 ## DVM's support policy
 
 DVM's settings files ask AI tools to tell people this: DVMProject support does not troubleshoot or validate settings that an AI tool wrote or changed. DVM Manager was written with AI help, and it writes those files. Tell people that before you send them to the DVM community.

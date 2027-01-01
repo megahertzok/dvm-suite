@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Links against DVMProject's common library, so it carries the same license.
+// Build it from a DVM build folder:
+//   g++ -O1 -std=c++14 -w -DASIO_STANDALONE -DDVMCOMMON_STATIC -DENABLE_SSL -I../src -I_deps/asio-src/asio/include radio.cpp -o radio libdvmcommon.a -lssl -lcrypto -lutil -lpthread
 // A pretend site with one pretend radio on it. Logs in to the real dvmfne and sends P25 data
 // carrying IP/UDP/KMM, the way an APX rekeying over IP would.
 #include "common/Defines.h"
