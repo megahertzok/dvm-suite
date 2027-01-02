@@ -6,6 +6,8 @@
 //   air hello RID NAC SEQ     prints a rekey request by radio ID
 //   air open HEX UKEK [KEY]   reads a key message as an APX would: voice keys must be wrapped with the UKEK
 //   air ack RID NAC SEQ KEY KID MSG MN FORKID STATUS   prints the radio's answer, encrypted with KEY
+//   air switched RID NAC SEQ KEY KID MN   the radio's answer to the switch
+//   air ehello RID NAC SEQ KEY KID   a rekey request from a radio that has a voice key
 //   air blocks HEX           lists a packet's header and the blocks that can be read
 //   air spoil HEX LIST       wrecks blocks, as a weak signal does
 //   air part HEX LIST        keeps only these blocks, as a radio sends them again
@@ -34,6 +36,7 @@
 #include "common/p25/kmm/KMMFactory.h"
 #include "common/p25/kmm/KMMRekeyAck.h"
 #include "common/p25/kmm/KMMRekeyCommand.h"
+#include "common/p25/kmm/KMMChangeover.h"
 #include "common/p25/kmm/KMMWarmStartCommand.h"
 #include "common/p25/Crypto.h"
 using namespace p25; using namespace p25::defines; using namespace p25::data;
@@ -129,6 +132,15 @@ int main(int c, char** v) {
     DataHeader h; h.setFormat(PDUFormatType::CONFIRMED); h.setMFId(MFG_STANDARD); h.setAckNeeded(true); h.setOutbound(false); h.setSAP(PDUSAP::UNENC_KMM); h.setLLId(rid); h.setFullMessage(true);
     h.setNs(atoi(v[4]) % 8); h.setSynchronize(false); h.setBlocksToFollow(1); h.calculateLength(r.fullLength()); print(h, false, k, atoi(v[3])); return 0;
   }
+  if ((c == 8 && !strcmp(v[1], "switched")) || (c == 7 && !strcmp(v[1], "ehello"))) {   // switched RID NAC SEQ KEY KID MN, ehello RID NAC SEQ KEY KID
+    uint32_t rid = atoi(v[2]), n; uint8_t key[32], mi[9] = {0}, k[128] = {0}; unhex(v[5], key, 32);
+    if (c == 8) { kmm::KMMChangeover r; r.setMessageId(KMM_MessageType::CHANGEOVER_RSP); r.setResponseKind(KMM_ResponseKind::NONE); r.setSrcLLId(rid); r.setDstLLId(9999999); r.setHasMessageNumber(true); r.setMessageNumber(atoi(v[7]));
+      r.setMACType(KMM_MAC::ENH_MAC); r.setMACAlgId(ALGO_AES_256); r.setMACKId(atoi(v[6])); r.setMACFormat(KMM_MAC_FORMAT_CBC); r.setSupersededKeysetId(1); r.setActiveKeysetId(1); r.encode(k); r.generateMAC(key, k); n = r.fullLength(); }
+    else { kmm::KMMHello r; r.setSrcLLId(rid); r.setDstLLId(9999999); r.setFlag(KMM_HelloFlag::REKEY_REQUEST_UKEK); r.setResponseKind(KMM_ResponseKind::IMMEDIATE); r.encode(k); n = r.fullLength(); }
+    crypt(key, mi, k, n, true);
+    DataHeader h; h.setFormat(PDUFormatType::CONFIRMED); h.setMFId(MFG_STANDARD); h.setAckNeeded(true); h.setOutbound(false); h.setSAP(PDUSAP::ENC_USER_DATA); h.setLLId(rid); h.setFullMessage(true);
+    h.setNs(atoi(v[4]) % 8); h.setSynchronize(false); h.setBlocksToFollow(1); h.setEXSAP(PDUSAP::UNENC_KMM); h.setAlgId(ALGO_AES_256); h.setKId(atoi(v[6])); h.setMI(mi); h.calculateLength(n); print(h, true, k, atoi(v[3])); return 0;
+  }
   if (c == 11 && !strcmp(v[1], "ack")) {
     uint32_t rid = atoi(v[2]); uint8_t key[32], mi[9] = {0}, k[128] = {0}; unhex(v[5], key, 32);
     kmm::KeyStatus st; st.algId(ALGO_AES_256); st.kId(atoi(v[9])); st.status(atoi(v[10]));
@@ -155,6 +167,7 @@ int main(int c, char** v) {
     auto show = [&](UInt8Array p) { if (!p) { printf("-"); return; } for (int i = 0; i < 32; i++) printf("%02X", p[i]); };
     if (f->getMessageId() == KMM_MessageType::WARM_START_CMD) { auto* m = (kmm::KMMWarmStartCommand*)f.get(); kmm::KeyItem i = m->getKey(); i.getKey(w); printf("warm %s mn=%u kek=%u kid=%u key=", out, m->getMessageNumber(), m->getKEKKId(), i.kId()); show(x.decryptAES_TEK(ukek, w, 40)); printf("\n"); }
     else if (f->getMessageId() == KMM_MessageType::REKEY_CMD) { auto* m = (kmm::KMMRekeyCommand*)f.get(); for (auto& ks : m->getKeysets()) for (auto& i : ks.keys()) { kmm::KeyItem j = i; j.getKey(w); printf("rekey %s mn=%u kek=%u kid=%u key=", out, m->getMessageNumber(), m->getKId(), j.kId()); show(x.decryptAES_TEK(ukek, w, 40)); printf("\n"); } }
+    else if (f->getMessageId() == KMM_MessageType::CHANGEOVER_CMD) { auto* m = (kmm::KMMChangeover*)f.get(); uint32_t n = ((k[1] << 8) | k[2]) + 3U; printf("switch %s mn=%u outer=%u mackid=%u mac=%s from=%u to=%u rk=%u\n", out, m->getMessageNumber(), a.dataHeader.getKId(), m->getMACKId(), m->verifyMAC(key, k, n) ? "good" : "bad", m->getSupersededKeysetId(), m->getActiveKeysetId(), m->getResponseKind()); }
     else printf("message %u %s\n", f->getMessageId(), out);
     return 0;
   }

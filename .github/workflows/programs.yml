@@ -1,10 +1,11 @@
 # Builds the DVM programs that machines download, and puts them on a release.
+# Push to next first. Machines follow dvm-manager, so they never see a build that is not ready.
 # A release is never replaced. To ship a new build, raise FIXES in dvm-job.
 # Afterwards, put the programs.json it prints in manager/ and push that.
 name: DVM programs
 on:
   push:
-    branches: [main, dvm-manager]
+    branches: [main, dvm-manager, next]
     paths: ['manager/dvm-job', 'manager/fixes/**', 'manager/tools/programs.sh', '.github/workflows/programs.yml']
   workflow_dispatch:
 permissions:

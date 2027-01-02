@@ -177,6 +177,17 @@ try:
     v = until(lambda: heard('rekey encrypted', w['key']), 15); ok('the voice key is wrapped with the UKEK', v and v['kid'] == '1001' and v['kek'] == str(k['kid']) and v['key'] == '5A' * 32, v or [air('open', f.hex(), ukek, w['key']) for f in hat.sent if len(f) > 27])
     time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 3, w['key'], w['kid'], 0x1E, v['mn'], 1001, 0)))
     ok('an answer under the temporary key finishes it', until(lambda: seen('CHANGEOVER_CMD'), 15), seen('KMM')[-3:])
+    sw = until(lambda: heard('switch encrypted', '5A' * 32), 15)
+    ok('the switch message really goes on the air, under the key the radio just took', sw and (sw['outer'], sw['mackid'], sw['mac']) == ('1001', '1001', 'good'), (sw, [x['text'] for x in seen('KMM')[-4:]]))
+    time.sleep(2); hat.hear(bytes.fromhex(air('switched', 48207, 0x293, 4, '5A' * 32, 1001, sw['mn'])))
+    ok('the radio says it switched, and the rekey is over', until(lambda: seen('CHANGEOVER_RSP'), 15) and until(lambda: any('switched' in s['title'] for r in api('rekeys')['rekeys'] for s in r['steps']), 10), api('rekeys'))
+    for n, name, req in ((5, 'in the clear', air('hello', 48207, 0x293, 5)), (7, 'encrypted with its voice key', air('ehello', 48207, 0x293, 7, '5A' * 32, 1001))):
+        time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(req))
+        w2 = until(lambda: heard('warm clear'), 15); ok('asks again, ' + name, w2 and len(w2['key']) == 64, [x['text'] for x in seen('KMM')[-4:]])
+        time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, n + 1, w2['key'], w2['kid'], 0x20, w2['mn'], w2['kid'], 0)))
+        v2 = until(lambda: heard('rekey encrypted', w2['key']), 15); ok('  and gets its key again', v2 and v2['key'] == '5A' * 32, v2)
+        time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, n + 2, w2['key'], w2['kid'], 0x1E, v2['mn'], 1001, 0)))
+        ok('  and is told to switch', until(lambda: heard('switch encrypted', '5A' * 32), 15))
     shown = lambda: [s for r in api('rekeys')['rekeys'] for s in r['steps'] if '1001 dec (03E9 hex)' in s['title'] and s['state'] == 'ok']
     ok('the page shows the key accepted, in decimal and hex', until(shown, 10), api('rekeys'))
 

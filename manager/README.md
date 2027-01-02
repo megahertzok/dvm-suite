@@ -4,7 +4,7 @@ A web page that installs, sets up and troubleshoots a [DVMProject](https://githu
 
 Built on DVMProject's work, but separate from it and unofficial. See [CREDITS.md](../CREDITS.md).
 
-**State of testing:** passes its tests against the real DVM programs, with a pretend radio. On a Raspberry Pi 4 with an MMDVM dual hat and an APX 8000, everything up to the warm start of a rekey works. A finished rekey on a real radio has not been seen yet.
+**State of testing:** passes its tests against the real DVM programs, with a pretend radio. On a Raspberry Pi 4 with an MMDVM dual hat and an APX 8000, an over-the-air rekey delivers an AES-256 voice key, and the radio talks with it.
 
 ## Install
 

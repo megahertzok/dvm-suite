@@ -1,6 +1,10 @@
 {
  "about": "What each version brought, newest first. Raise n by one. 'programs' n is FIXES in dvm-job. 'in' lists what has to be updated: fne, host, bridge, patch.",
  "programs": [
+  {"n": 6, "date": "2027-01-01", "in": ["fne"],
+   "matters": "Yes, if radios get their keys but never act finished.",
+   "items": [
+    ["Fixed", "The last message of a rekey, which tells the radio to switch to its new keys, now goes on the air. Before, the FNE logged it, then could not encrypt it, because it had already erased the temporary key."]]},
   {"n": 5, "date": "2027-01-01", "in": ["fne", "host"],
    "matters": "Yes, if a rekey gets partway and then times out.",
    "items": [
@@ -19,6 +23,9 @@
     ["Fixed", "The FNE no longer stops when a radio sends IP data."]]}
  ],
  "manager": [
+  {"n": 3, "date": "2027-01-01", "programs": 6,
+   "items": [
+    ["Fixed", "Check now works again. It stopped with a syntax error, and hid the Update button."]]},
   {"n": 2, "date": "2027-01-01", "programs": 5,
    "items": [
     ["New", "DVM programs come ready-made from GitHub, so the Pi no longer has to build them. Each download is checked before it is used."],

@@ -18,7 +18,7 @@ Someone sent you this file because they are installing, using or fixing DVM Mana
 |---|---|
 | Purpose | Web manager for DVMProject (`dvmhost`, `dvmfne`, `dvmbridge`, `dvmpatch`) |
 | Language | Python 3 standard library, plus `python3-cryptography`. One HTML page, no build step. |
-| DVM version | Pinned to commit `a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c` (2026-11-28), with three fixes. See below. |
+| DVM version | Pinned to commit `a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c` (2026-11-28), with the fixes below. |
 | Target | 64-bit Raspberry Pi OS, Debian or Ubuntu, with systemd |
 | Web page | HTTPS on TCP 8443, self-signed certificate |
 | Runs as | User `dvm`, not root |
@@ -93,6 +93,7 @@ If one is broken, fix it before anything else.
 | The page was updated but a fix is not there | The DVM programs are separate and were not updated | **Updates**, row 2 |
 | Password lost | | `sudo dvm-manager reset-password`, before any reboot |
 | Ready to rekey, but nothing arrives | Data is off for the channel, or the radio is using IP | The log, while requesting |
+| The radio has its keys, but never acts finished | A DVM build without fix 6 below | `unable to encrypt outer KMM` in the FNE log, right after CHANGEOVER_CMD |
 | Temporary key rejected | UKEK in the radio is from an older load sheet | Compare the key ID in the radio with the load sheet |
 | Temporary key accepted, then the voice key answers `status = $06 (FAILED_TO_DECRYPT)` | A DVM build without fix 4 below | `/opt/dvm/bin/commit` ends in less than `-4` |
 | `Error opening EKC: expected <`, then `no UKEK found` | A key file saved by a DVM Manager older than 2027-01-01 | Update, then change any key to save it again |
@@ -103,7 +104,7 @@ If one is broken, fix it before anything else.
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
 
-## Seven DVM bugs it works around
+## Eight DVM bugs it works around
 
 All are in release 2026-11-28. The patches are in `fixes/`. When one changes, follow *Shipping a new build* below.
 
@@ -112,20 +113,20 @@ All are in release 2026-11-28. The patches are in `fixes/`. When one changes, fo
 3. **The FNE never acknowledges a conventional data registration.** The request is a confirmed packet, so the radio waits for a link-layer ACK, resends the same packet (an APX tries 4 times, 3.3 s apart, by default), then says "reg failed". DVM sends that ACK for trunked registration but not here. `fixes/3-registration-ack.patch` adds it.
 4. **The rekey after a warm start wraps voice keys with the temporary key.** The temporary key is a TEK. An APX accepts the warm start, then answers the rekey with Failed to Decrypt. `fixes/4-rekey-key-wrap.patch` wraps them with the UKEK, and keeps the temporary key for the outer encryption and the MAC. It also accepts the radio's answer under the temporary key. DVM's own unit test expects the old behavior (`rekey->getKId() == temporaryKId`). `tests/test_hat.py` runs the whole exchange.
 5. **Lost blocks end a rekey.** A key message is 7 blocks. When a radio misses some, it answers with a list (response class 2, type 0, and a block of 64 flags: the low bit of the first octet is block 0, and a clear bit is missing). DVM ignores the list, sends the whole packet twice and gives up. At 0.5% bit errors a 7-block packet is lost about 4 times in 5, so that rarely works. The other way, DVM asks for a resend as class 2, type 1 with no list, and an APX waits about 9 seconds before it answers that. The KMF meanwhile gives up after 10 seconds. `fixes/5-resend-lost-blocks.patch` sends just the missing blocks (full message flag clear) up to 4 times, falls back to the whole packet if the radio names the same blocks three times running, asks for its own missing blocks with the standard list and merges them, and raises the KMF wait to 30 seconds. `tests/test_hat.py` covers all of it. Whether an APX keeps its good blocks between resends has not been seen on a real radio yet.
-6. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
-7. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
+6. **The changeover never goes on the air.** An APX acknowledges the rekey under the temporary key. The FNE erases that key as soon as the acknowledgment is good, then tries to encrypt the Changeover with it: `unable to encrypt outer KMM, KEK not found`. The log still shows CHANGEOVER_CMD. The radio has its keys and works, but is never told the rekey is over. As released, DVM refuses that acknowledgment, so this only shows with fix 4. `fixes/6-changeover-key.patch` encrypts it with the voice key that signs it. `tests/test_hat.py` reads it off the air.
+7. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
+8. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
 
 ## Seen working on real hardware
 
 - Raspberry Pi 4 with Debian 13: the installer, the build and a simplex MMDVM hat.
 - Flashing an MMDVM_HS_Dual_Hat from the page, and guided calibration with an APX 8000.
-- An APX 8000 on a conventional simplex channel, by radio ID: it registers, gets its IP address, asks for a rekey, and accepts the warm start.
+- An APX 8000 on a conventional simplex channel, by radio ID: it registers, gets its IP address, asks for a rekey, accepts the warm start, takes an AES-256 voice key, and talks with it. Seen 2027-01-01 with build 5.
 
 ## Not proven yet
 
-- A finished rekey on a real radio.
+- A real radio answering the changeover. Build 6 is the first that sends it.
 - V.24 stations, and rekeying through one.
-- An APX rekeying on a conventional channel with DVM's KMF. The code supports it. No report of it was found.
 
 If a person gets one of these working, ask them to write it down here.
 
@@ -157,8 +158,8 @@ Before you change it: never write a key, a UKEK or the key file password to disk
 
 1. Raise `FIXES` in `dvm-job` and in `dvmm/jobs.py`. They must match.
 2. Add an entry at the top of `programs` in `changes.json` with the same number. Say who needs it. For a change to the page alone, add one under `manager` instead.
-3. Push. `.github/workflows/programs.yml` builds the programs on a release named `programs-COMMIT-FIXES` and prints a new `programs.json`.
-4. Put that in `programs.json` and push again. Until then, machines build the programs themselves.
+3. Push to the branch `next`, not to `dvm-manager`. `.github/workflows/programs.yml` builds the programs on a release named `programs-COMMIT-FIXES` and prints a new `programs.json`.
+4. Put that in `programs.json`, then push both commits to `dvm-manager`. Machines follow that branch, and would build the programs themselves if it came first.
 
 ## Adopting a new DVM release
 

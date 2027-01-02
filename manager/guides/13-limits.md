@@ -2,7 +2,7 @@
 
 ## Not tested yet
 
-- A finished rekey on a real radio.
+- A radio confirming that it switched to its new keys. It has taken them and talked with them.
 - V.24 stations.
 
 ## Not built yet

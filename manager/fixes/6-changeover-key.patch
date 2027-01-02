@@ -1,0 +1,14 @@
+--- a/src/fne/network/P25OTARService.cpp
++++ b/src/fne/network/P25OTARService.cpp
+@@ -1613,6 +1613,11 @@
+         return true;
+     }
+ 
++    // a changeover ends the transaction. The radio may have answered the rekey under
++    // the temporary TEK, which is erased by now, so use the delivered TEK it is signed with
++    if (messageId == KMM_MessageType::CHANGEOVER_CMD)
++        encrypted = false;
++
+     if (encrypted || !requiresEncryptedKMM(messageId))
+         return true;
+ 
