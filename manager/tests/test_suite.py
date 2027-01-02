@@ -270,22 +270,29 @@ try:
     # ---- the dispatch console: a bridge per channel, audio over a WebSocket
     ok('console needs a radio ID first', 'radio ID first' in api('console/channel', pre=N, tg=1)['error'])
     ok('console settings', api('console/save', pre=N, srcId=9100, name='Desk') == {})
-    r = api('console/channel', pre=N, tg=1, name='Ops'); ok('console channel', 'id' in r, r)
-    r2 = api('console/channel', pre=N, tg=1, name='Ops again'); ok('a second channel on the same talkgroup hears the first', 'id' in r2, r2)
-    v = api('console', pre=N); ok('console lists them', v['srcId'] == 9100 and [c['tg'] for c in v['channels']] == [1, 1] and all(c['running'] for c in v['channels']), v)
+    api('tg/save', pre=N, tgid=1, name='Ops', alias=''); api('tg/save', pre=N, tgid=2, name='Tac', alias=''); api('tg/save', pre=N, tgid=5, name='Locked', alias='', strapping=1)
+    ok('a channel must be one of the FNE\'s talkgroups', 'not on this FNE' in api('console/channel', pre=N, tg=77)['error'])
+    ok('an encrypted-only talkgroup needs its key', 'encrypted only' in api('console/channel', pre=N, tg=5)['error'])
+    ok('a key it does not know is refused', 'not under Keys' in api('console/channel', pre=N, tg=5, key='2B')['error'])
+    r = api('console/channel', pre=N, tg=1); ok('console channel, named after the talkgroup', 'id' in r and api('console', pre=N)['channels'][0]['name'] == 'Ops', r)
+    ok('one channel per talkgroup', 'already a channel' in api('console/channel', pre=N, tg=1)['error'])
+    r2 = api('console/channel', pre=N, tg=2, name='Tac desk'); ok('a second channel, on the talkgroup the patch ties to the first', 'id' in r2, r2)
+    v = api('console', pre=N); ok('console lists them, with the talkgroups and keys to pick from', v['srcId'] == 9100 and [c['tg'] for c in v['channels']] == [1, 2] and all(c['running'] for c in v['channels']) and [t['tgid'] for t in v['talkgroups']][:2] == [1, 2] and v['keys'][0]['kid'] == 0x1A, v)
     ok('their bridges logged in', until(lambda: len(ids()) == len(want) + 2), ids())
     ok('it is not among the bridges on the Audio page', all(i['kind'] != 'console' for i in api('audio', pre=N)['instances']))
+    pg = api('console/page', pre=N, name='Station 3', a=853.3, b=1006.9, aSec=1, bSec=3, channels=[r['id']]); ok('a page with two tones', 'id' in pg and api('console', pre=N)['pages'][0]['a'] == 853.3, pg)
+    ok('a page needs a name', 'name' in api('console/page', pre=N, a=1000)['error'])
     keep = list(jar); api('login', port=18602, password='pi password 1')      # the socket is opened at the machine itself
     ws = wsock(18602, '/ws/console')
-    first = json.loads(ws.recv()[1]); ok('the browser gets the channel list', first['ev'] == 'channels' and first['channels'][0]['name'] == 'Ops', first)
+    first = json.loads(ws.recv()[1]); ok('the browser gets its number and the channel list', first['ev'] == 'hello' and first['me'] >= 1 and first['channels'][0]['name'] == 'Ops', first)
     ok('a stranger gets no socket', wsock(18602, '/ws/console', cookie='dvm=nope') is None)
     ok('another page cannot open it', wsock(18602, '/ws/console', origin='https://evil.example') is None)
     jar.clear(); [jar.set_cookie(c) for c in keep]
-    ws.send(json.dumps(dict(ptt=0, on=True)))
+    ws.send(json.dumps(dict(ptt=[0], on=True, what='voice', name='Desk')))
     tone = bytes(2) + b''.join(int(6000 * __import__('math').sin(i / 4)).to_bytes(2, 'little', signed=True) for i in range(160))
     for i in range(60):
         ws.send(b'\x02\x00' + tone[2:]); time.sleep(0.02)
-    ws.send(json.dumps(dict(ptt=0, on=False)))
+    ws.send(json.dumps(dict(ptt=[0], on=False)))
     calls = until(lambda: [c for c in api('overview', pre=N)['calls'] if c['src'] == 9100 and c['dst'] == 1]); ok('the console talked on talkgroup 1 as radio 9100', calls, api('overview', pre=N)['calls'])
     heard, told, end = [], [], time.time() + 25
     while time.time() < end and not (heard and told):
@@ -296,10 +303,13 @@ try:
             d = json.loads(data)
             if d.get('ev') == 'call' and d.get('n') == 1:
                 told.append(d)
-    ok('the other channel heard it: audio frames for the browser, from radio 9100', heard and set(heard) == {9100} and len(data) == 6 + 320, (len(heard), set(heard)))
-    ok('and the page was told who is talking', told and told[0]['src'] == 9100 and told[0]['on'], told)
+    ok('the patch carried it to the other channel: audio frames for the browser', heard and len(data) == 6 + 320, (len(heard), set(heard)))
+    ok('and the page was told who is talking there', told and told[0]['on'] and told[0]['src'] == heard[0], told)
     ws.close()
+    h = until(lambda: api('console', pre=N)['history']); ok('the console keeps a history of calls', h and h[0]['tg'] in (1, 2) and 'seconds' in h[-1], h)
+    p3 = api('console/patch', pre=N, a=r['id'], b=r2['id']); ok('a console patch is refused while a patch already ties them', 'already in a patch' in p3.get('error', ''), p3)
     ok('remove the channels', api('console/channel/delete', pre=N, id=r['id']) == {} and api('console/channel/delete', pre=N, id=r2['id']) == {} and api('console', pre=N)['channels'] == [])
+    ok('remove the page', api('console/page/delete', pre=N, id=pg['id']) == {} and api('console', pre=N)['pages'] == [])
 
     r = api('upstream/save', pre=N, name='OTHER', masterAddress='fne.example.net', masterPort=62031, peerId=9000991, password='pw', encrypted=False, enable=False); ok('link to another FNE', r == {}, r)
     up = api('peers', pre=N)['upstream']; ok('it is listed without its password', [u['name'] for u in up] == ['MASTERFNE', 'OTHER'] and 'password' not in up[1], up)

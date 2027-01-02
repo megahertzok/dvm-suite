@@ -331,6 +331,8 @@ class Core:
             'audio/save': lambda: a.instances.save(d) if d.get('kind') in ('bridge', 'patch') else None, 'audio/delete': lambda: a.instances.delete(str(d['id'])),
             'audio/service': lambda: a.instances.act(str(d['id']), d['action']),
             'console': a.console.view, 'console/save': lambda: a.console.save(d), 'console/channel': lambda: a.console.channel_save(d), 'console/channel/delete': lambda: a.console.channel_delete(str(d['id'])),
+            'console/page': lambda: a.console.page_save(d), 'console/page/delete': lambda: a.console.page_delete(d['id']), 'console/patch': lambda: a.console.patch(d), 'console/unpatch': lambda: a.console.unpatch(d['id']),
+            'console/clear': lambda: a.console.clear_alarm(d['id']),
             'cal/start': lambda: a.cal_start(d.get('freq')), 'cal/sweep': lambda: a.cal_sweep(bool(d.get('stop'))), 'cal/tx': lambda: a.cal_tx(d.get('on'), d.get('offset')), 'cal/keep': lambda: a.cal_keep(d), 'cal/poll': a.cal_poll, 'cal/send': lambda: a.cal_send(str(d.get('keys', ''))), 'cal/stop': a.cal_stop,
             'feeds': a.feeds_get, 'feeds/save': lambda: a.feeds_save(d), 'tokens/delete': lambda: a.token_delete(d['id']),
             'hub': self.hub.list, 'hub/invite': lambda: self.invite(d), 'hub/remove': lambda: self.hub.remove(d['id']),

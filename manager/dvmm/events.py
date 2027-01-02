@@ -87,6 +87,7 @@ DATAPEER = re.compile(r'P25, Data Call (Start|End), peer = (\d+), (?:llId|srcId)
 # radio commands and their answers, as dvmhost and the FNE log them
 # what dvmhost logs when a radio answers over the air: op $80 check, $FF inhibit, $FE uninhibit
 TSDU_RF = re.compile(r'P25, TSDU .*?(IOSP_EXT_FNCT|IOSP_ACK_RSP|ISP_STS_Q_RSP|IOSP_STS_UPDT|IOSP_MSG_UPDT) \(.*?\)(?:, op = \$(\w+))?.*?(?:tgt|srcId) = (\d+)')
+EMERG = re.compile(r'P25, LDU1.*?srcId = (\d+), dstId = (\d+).*?emerg = 1')       # dvmhost's voice line with the emergency bit set
 OPS = {'80': 'radio check', 'FF': 'radio inhibit', 'FE': 'radio uninhibit', 'IOSP_ACK_RSP': 'call alert', 'ISP_STS_Q_RSP': 'status query', 'IOSP_STS_UPDT': 'status update', 'IOSP_MSG_UPDT': 'message'}
 COMMAND = re.compile(r'(radio check|radio inhibit|radio uninhibit|call alert|status query|radio monitor|radio dynamic regroup(?: cancel)?) (request|response) from (\d+) to (?:TG)?(\d+)|(ack response) from (\d+) to (\d+)|(status query response|status update) from (\d+)')
 
@@ -319,6 +320,9 @@ class Events:
     def _host(self, at, lvl, tag, text):
         if 'PDU (Packet Data Unit)' in text:
             self._lost(at, text)
+        m = EMERG.search(text)
+        if m:
+            self.emit('emergency', at, dict(src=int(m[1]), dst=int(m[2]), at=at))
         if lvl in 'EF':
             self.last['host_error'] = (at, text)
         if 'Modem Ready' in text:

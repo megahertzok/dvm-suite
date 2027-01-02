@@ -32,6 +32,12 @@
     ["Fixed", "The FNE no longer stops when a radio sends IP data."]]}
  ],
  "manager": [
+  {"n": 7, "date": "2027-01-02", "programs": 8,
+   "items": [
+    ["New", "Dispatch is a console now: one channel is selected and plays on the select speaker, the rest on the unselect speaker, and each can be a different output on the computer. Simul-select ticks more channels into the transmit set. Alert, warble and pulse tones, and two-tone pages you set up once, go out with the microphone muted and are heard at the desk. Instant replay of the last call, a history with the talker's name, an emergency banner with a beep when a radio sends one, cross-mute of other consoles, and patches made from the console."],
+    ["Better", "Console channels are picked from the FNE's talkgroups and their keys from the key list. Nothing is typed in by hand, and the dispatcher sees names, not numbers."],
+    ["Better", "On a phone the menu is a button at the top that opens a list, instead of a strip to scroll sideways."],
+    ["Better", "Bridges and patches the console makes show up under Bridges and patches like any other."]]},
   {"n": 6, "date": "2027-01-02", "programs": 8,
    "items": [
     ["New", "Dispatch: talk and listen on talkgroups from the page, with a push-to-talk button per channel and the name of whoever is talking. Each channel is its own DVM-Bridge, made for you."],

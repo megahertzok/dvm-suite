@@ -38,8 +38,8 @@ class App(More, Fleet):
         self.groups = Groups(self)
         self.services = Services(mode, bindir, conf, run)
         self.jobs, self.cal = jobs.Jobs(mode, bindir, conf), None
-        self.instances, self.console = Instances(self), Console(self)
         self.events = Events()
+        self.instances, self.console = Instances(self), Console(self)
         self.events.unknown_file = os.path.join(logs, 'unidentified.txt')
         self.fne, self.host = DvmRest('The FNE'), DvmRest('dvmhost')
         self.tails = [Tailer(self.events, w, os.path.join(logs, w.upper() + '-*.log')) for w in FILES]
