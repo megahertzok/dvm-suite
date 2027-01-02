@@ -59,7 +59,7 @@ fi
 say "Installing DVM Manager"
 rm -rf /opt/dvm/manager.new
 install -d -m 755 /opt/dvm/manager.new
-cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/guides" "$HERE/fixes" "$HERE/firmware" "$HERE/hat_flash.py" "$HERE/dvm-job" "$HERE/install.sh" /opt/dvm/manager.new/
+cp -r "$HERE/dvm_manager.py" "$HERE/dvmm" "$HERE/static" "$HERE/templates" "$HERE/guides" "$HERE/fixes" "$HERE/firmware" "$HERE/hat_flash.py" "$HERE/cli.py" "$HERE/dvm-job" "$HERE/changes.json" "$HERE/programs.json" "$HERE/install.sh" /opt/dvm/manager.new/
 # where it came from, so the Updates page can get the next version
 if command -v git >/dev/null && V=$(git -c safe.directory='*' -C "$HERE" rev-parse HEAD 2>/dev/null); then
   echo "$V" > /opt/dvm/manager.new/VERSION
@@ -71,6 +71,13 @@ chmod -R u=rwX,go=rX /opt/dvm/manager.new
 chmod 755 /opt/dvm/manager.new/dvm-job
 rm -rf /opt/dvm/manager
 mv /opt/dvm/manager.new /opt/dvm/manager
+
+# sudo dvm-manager reset-password
+cat > /usr/local/sbin/dvm-manager <<'CLI'
+#!/bin/sh
+exec /usr/bin/python3 -I /opt/dvm/manager/cli.py "$@"
+CLI
+chmod 755 /usr/local/sbin/dvm-manager
 
 # The web page runs as dvm. This is everything it may do as root: start and stop
 # the DVM programs, and run the fixed jobs in dvm-job.

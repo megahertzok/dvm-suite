@@ -229,7 +229,7 @@ class Core:
             'board': a.board_identify, 'suite': lambda: a.set_suite(d.get('url')),
             'host/debug': lambda: a.host_debug(bool(d.get('on'))),
             'help': a.guides, 'report': a.report, 'system': a.system_info, 'install': lambda: a.install(d), 'job': lambda: a.jobs.status(d['job']), 'job/start': lambda: a.job(d['job'] if d['job'] in ('uart', 'reboot', 'check', 'manager') else 'none'),
-            'updates': a.updates, 'firmware': lambda: a.firmware_job(d),
+            'updates': a.updates, 'strip': a.status_strip, 'firmware': lambda: a.firmware_job(d),
             'control': lambda: dict(commands=control.catalog(a.roles())), 'control/run': lambda: a.control_run(d.get('id'), d.get('values')), 'unknown': a.unknown,
             'peers': a.peers_get, 'peers/save': lambda: a.peer_save(d), 'peers/delete': lambda: a.peer_delete(int(d['peerId'])), 'peers/only': lambda: a.peer_only(bool(d.get('on'))), 'upstream/save': lambda: a.upstream_save(d),
             'extra': lambda: a.extra_get(d['which']), 'extra/save': lambda: a.extra_save(d['which'], d),

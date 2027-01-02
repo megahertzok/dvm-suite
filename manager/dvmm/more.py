@@ -58,8 +58,30 @@ class More:
         return sum((bool(have and have != jobs.BUILD), bool(jobs.manager_version()['check'].get('update')), f.get('state') in ('old', 'stock') and not f.get('why')))
 
     def updates(self):
+        s, have = self.system_info(), ''
+        try:
+            have = open(os.path.join(self.services.bindir, 'commit')).read().strip()
+        except OSError:
+            pass
+        new, touched = jobs.pending(have, s['installed']) if s['update'] else ([], [])
+        ready, mine = jobs.ready_made(), jobs.changes()
+        return dict(manager=dict(jobs.manager_version(), history=mine.get('manager', [])[:6]),
+                    dvm=dict(update=s['update'], release=s['release'], installed=s['installed'], new=new, touched=touched, history=mine.get('programs', [])[:6],
+                             ready=round(ready['size'] / 1e6, 1) if ready else None),
+                    firmware=self.fw(), jobs=self.job_list())
+
+    def job_list(self):
+        """Each job's last run, without its log, for the strip at the top of every page."""
+        out = {}
+        for j in ('manager', 'install', 'firmware', 'check', 'uart'):
+            s = self.jobs.status(j)
+            if s['ran']:
+                out[j] = {k: v for k, v in s.items() if k != 'log'}
+        return out
+
+    def status_strip(self):
         s = self.system_info()
-        return dict(manager=jobs.manager_version(), dvm=dict(update=s['update'], release=s['release'], installed=s['installed']), firmware=self.fw())
+        return dict(jobs=self.job_list(), update=s['update'], waiting=s['waiting'])
 
     def firmware_job(self, d):
         f = self.fw()
@@ -159,18 +181,18 @@ class More:
         want = self.jobs.installed() if d.get('update') else [w for w in d.get('want') or [] if w in jobs.PROGRAMS]
         if not want:
             raise UserError('Pick something to install.')
-        self.job('install', want, bool(d.get('update')))
+        self.job('install', want, bool(d.get('update')), bool(d.get('build')))
         if d.get('plan'):
             self.settings['plan'] = {k: d['plan'].get(k) for k in ('board', 'fne')}
             self.save_settings()
 
-    def job(self, name, want=(), restart=False):
+    def job(self, name, want=(), restart=False, build=False):
         if name not in jobs.JOBS:
             raise UserError('Unknown job.')
         if self.jobs.status(name)['running']:
             raise UserError('That is already running.')
         try:
-            self.jobs.start(name, want, restart)
+            self.jobs.start(name, want, restart, build)
         except (RuntimeError, OSError, ValueError) as e:
             raise UserError('Could not start it: %s' % e)
 

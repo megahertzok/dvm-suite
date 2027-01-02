@@ -6,7 +6,17 @@
 //   air hello RID NAC SEQ     prints a rekey request by radio ID
 //   air open HEX UKEK [KEY]   reads a key message as an APX would: voice keys must be wrapped with the UKEK
 //   air ack RID NAC SEQ KEY KID MSG MN FORKID STATUS   prints the radio's answer, encrypted with KEY
+//   air blocks HEX           lists a packet's header and the blocks that can be read
+//   air spoil HEX LIST       wrecks blocks, as a weak signal does
+//   air part HEX LIST        keeps only these blocks, as a radio sends them again
+//   air merge HEX HEX        puts resent blocks into a packet with bad ones
+//   air sack RID NAC N TOTAL LIST   a radio asking for blocks again
+//   air flags HEX            the blocks a hat asks for again
 #include "common/Defines.h"
+#include "common/edac/CRC.h"
+#include "common/edac/Trellis.h"
+#include <set>
+#include <vector>
 #include "common/Log.h"
 #include "common/Utils.h"
 #include "common/p25/P25Defines.h"
@@ -39,8 +49,49 @@ static void crypt(const uint8_t* key, uint8_t* mi, uint8_t* d, uint32_t n, bool 
   p25::crypto::P25Crypto x; if (make) { x.generateMI(); x.getMI(mi); } else x.setMI(mi);
   x.setTEKAlgoId(ALGO_AES_256); x.setKey(key, 32); x.generateKeystream(); x.cryptAES_PDU(d, n);
 }
+// one packet as coded blocks, header first
+typedef std::vector<std::vector<uint8_t>> Blocks;
+static Blocks split(const char* hex) {
+  uint8_t in[1200] = {0}, raw[1200] = {0}; uint32_t len = strlen(hex) / 2; if (len > 1190) len = 1190; unhex(hex, in, len);
+  uint32_t bits = P25Utils::decode(in, raw, 0, len * 8); Blocks r;
+  for (uint32_t o = P25_PREAMBLE_LENGTH_BITS; o + P25_PDU_FEC_LENGTH_BITS <= bits; o += P25_PDU_FEC_LENGTH_BITS) { std::vector<uint8_t> b(P25_PDU_FEC_LENGTH_BYTES, 0); Utils::getBitRange(raw, b.data(), o, P25_PDU_FEC_LENGTH_BITS); r.push_back(b); }
+  DataHeader h; if (r.empty() || !h.decode(r[0].data())) return Blocks(); if (r.size() > h.getBlocksToFollow() + 1U) r.resize(h.getBlocksToFollow() + 1U); return r;
+}
+static void join(const Blocks& b, uint32_t nac) {
+  uint32_t bits = P25_PREAMBLE_LENGTH_BITS + b.size() * P25_PDU_FEC_LENGTH_BITS; uint8_t raw[1200] = {0}, out[1200] = {0};
+  for (uint32_t i = 0; i < b.size(); i++) Utils::setBitRange(b[i].data(), raw, P25_PREAMBLE_LENGTH_BITS + i * P25_PDU_FEC_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
+  uint32_t n = P25Utils::encodeByLength(raw, out, bits); Sync::addP25Sync(out); NID nid(nac); nid.encode(out, DUID::PDU); P25Utils::addStatusBits(out, n, true, false);
+  for (uint32_t i = 0; i < (n + 7) / 8; i++) printf("%02x", out[i]);
+  printf("\n");
+}
+static std::set<uint32_t> list(const char* s) { std::set<uint32_t> r; while (*s) { r.insert(strtoul(s, (char**)&s, 10)); if (*s) s++; } return r; }
 int main(int c, char** v) {
   ::LogInitialise("", "", 0, 0);
+  const uint32_t NAC = 0x293;
+  if (c == 3 && !strcmp(v[1], "blocks")) {
+    Blocks b = split(v[2]); if (b.empty()) return 1; DataHeader h; h.decode(b[0].data()); printf("fmt=%02x sap=%02x full=%d n=%u count=%u good=", h.getFormat(), h.getSAP(), h.getFullMessage(), h.getNs(), h.getBlocksToFollow());
+    bool any = false; for (uint32_t i = 1; i < b.size(); i++) { DataBlock d; if (d.decode(b[i].data(), h)) { printf("%s%u", any ? "," : "", d.getSerialNo()); any = true; } }
+    printf("\n"); return 0;
+  }
+  if (c == 4 && !strcmp(v[1], "spoil")) { Blocks b = split(v[2]); for (uint32_t i : list(v[3])) for (auto& x : b[i + 1]) x ^= 0x5A; join(b, NAC); return 0; }
+  if (c == 4 && !strcmp(v[1], "part")) {
+    Blocks b = split(v[2]), o; std::set<uint32_t> l = list(v[3]); DataHeader h; h.decode(b[0].data()); h.setFullMessage(false); h.setBlocksToFollow(l.size());
+    o.push_back(std::vector<uint8_t>(P25_PDU_FEC_LENGTH_BYTES, 0)); h.encode(o[0].data()); for (uint32_t i : l) o.push_back(b[i + 1]); join(o, NAC); return 0;
+  }
+  if (c == 4 && !strcmp(v[1], "merge")) {
+    Blocks b = split(v[2]), m = split(v[3]); DataHeader h; h.decode(m[0].data());
+    for (uint32_t i = 1; i < m.size(); i++) { DataBlock d; if (d.decode(m[i].data(), h) && d.getSerialNo() + 1U < b.size()) b[d.getSerialNo() + 1U] = m[i]; } join(b, NAC); return 0;
+  }
+  if (c == 7 && !strcmp(v[1], "sack")) {
+    uint8_t f[12] = {0}; std::set<uint32_t> l = list(v[6]); for (uint32_t i = 0; i < 64; i++) if (i >= (uint32_t)atoi(v[5]) || !l.count(i)) f[i / 8] |= 1 << (i % 8);
+    edac::CRC::addCRC32(f, 12); Blocks b(2, std::vector<uint8_t>(P25_PDU_FEC_LENGTH_BYTES, 0)); DataHeader h; h.setFormat(PDUFormatType::RSP); h.setMFId(0); h.setOutbound(false); h.setLLId(atoi(v[2])); h.setFullMessage(true);
+    h.setResponseClass(PDUAckClass::ACK_RETRY); h.setResponseType(0); h.setResponseStatus(atoi(v[4])); h.setBlocksToFollow(1); h.encode(b[0].data()); edac::Trellis t; t.encode12(f, b[1].data()); join(b, atoi(v[3])); return 0;
+  }
+  if (c == 3 && !strcmp(v[1], "flags")) {
+    Blocks b = split(v[2]); if (b.size() != 2) return 1; DataHeader h; h.decode(b[0].data()); uint8_t f[12]; edac::Trellis t; if (h.getFormat() != PDUFormatType::RSP || !t.decode12(b[1].data(), f) || !edac::CRC::checkCRC32(f, 12)) return 1;
+    printf("class=%u type=%u n=%u missing=", h.getResponseClass(), h.getResponseType(), h.getResponseStatus()); bool any = false; for (uint32_t i = 0; i < 64; i++) if (!(f[i / 8] >> (i % 8) & 1)) { printf("%s%u", any ? "," : "", i); any = true; }
+    printf("\n"); return 0;
+  }
   if (c == 5 && !strcmp(v[1], "connect")) {
     uint32_t rid = atoi(v[2]); uint8_t u[64] = {0};
     u[0] = PDURegType::CONNECT << 4; u[1] = rid >> 16; u[2] = rid >> 8; u[3] = rid;

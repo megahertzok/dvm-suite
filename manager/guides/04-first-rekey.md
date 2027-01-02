@@ -53,11 +53,12 @@ You should see, in order: the radio asked, it answered the warm start, the tempo
 | Nothing at all | OTAR or data is off in the codeplug, or no UKEK | Steps 2 and 3 |
 | Data in the log, but no request | The radio is using IP | Turn on rekeying over IP. See the next guide. |
 | Calling a different KMF ID | An RSI does not match | Redo both RSIs in step 2 |
-| Never answered the warm start | The radio cannot hear the board | Retune, and try the parrot |
+| No answer to the warm start | The radio cannot hear the board | Retune, and try the parrot |
+| Radio missed some blocks, sent just those again | Part of the message was lost on the air | Nothing. It tries up to 4 times. |
 | The temporary key is rejected | The UKEK does not match | Show the load sheet and load it again |
-| The temporary key is accepted, then the voice key fails to decrypt | The DVM build is old | **Updates**, then build it |
+| The temporary key is accepted, then the voice key fails to decrypt | The DVM build is old | **Updates**, then **Update and restart** |
 | The radio says denied, and the KMF has no UKEK | No UKEK for that radio ID | **Radios**, **Manage**, **New UKEK**, then load it |
-| Never confirmed the keys | Weak signal partway | Get errors under 1% and retry |
+| Ran out of time while blocks were being lost | Weak signal partway | Stand 10 to 20 feet away with both antennas on, get errors under 1%, and retry |
 
 Still stuck? Turn on **Detailed KMF log** under **Network**, try once more, and read the log.
 

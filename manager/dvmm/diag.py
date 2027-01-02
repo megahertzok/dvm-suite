@@ -86,7 +86,7 @@ def host_chain(app, live):
                         'If it stays quiet: check frequency, NAC %s, and the tuning offset on the Channel page.' % both(int(str(nac), 16), 3), 'channel'))
     elif q and q['ber'] > 5:
         out.append(item('rf', 'Hearing a radio', 'fail', 'Heard %s, but the error rate is %.1f%%.' % (ago(rf), q['ber']), 'Adjust the receive offset until it drops under 1%.', 'channel'))
-    elif q and q['ber'] > 1.5:
+    elif q and q['ber'] > 1:
         out.append(item('rf', 'Hearing a radio', 'warn', 'Heard %s. Error rate %.1f%% is usable but high.' % (ago(rf), q['ber']), 'Nudge the receive offset. Key data is less forgiving than voice.', 'channel'))
     else:
         out.append(item('rf', 'Hearing a radio', 'ok', 'Heard %s%s.' % (ago(rf), ', error rate %.1f%%' % q['ber'] if q else '')))

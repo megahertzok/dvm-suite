@@ -10,9 +10,9 @@
 **Add a radio.** Radios, then **Add a radio**. It makes a unique UKEK and shows a load sheet for KFDtool.
 
 **Change a voice key.**
-1. Add the new key, with a new key ID and the same CKR.
-2. Have every radio ask for a rekey.
-3. When all of them have it, delete the old one.
+1. Pick a quiet time. A radio holds one key per CKR, so radios with the new key cannot talk to radios still on the old one.
+2. Delete the old key, then add the new one with a new key ID and the same CKR.
+3. Have every radio ask for a rekey, and check each one off under **Rekeying**.
 
 **Limit what a radio gets.** Radios, **Manage**, then tick only the voice keys it may have.
 
@@ -31,7 +31,27 @@
 
 So after a power cut, voice works but rekeying waits until someone signs in.
 
-**There is no password reset.** Lose it, and the keys are gone. Keep an export somewhere safe.
+Keys on the screen look grouped, but the gaps are not spaces. Copy them any way you like and KFDtool takes them.
+
+## Reset a lost password
+
+You need the machine's own Linux account, by SSH or with a keyboard. **Do not reboot it first.** A reboot locks the keys.
+
+1. Connect: `ssh you@your-machine`
+2. Run `sudo dvm-manager reset-password`
+3. Type the new password twice. It does not show as you type.
+4. Sign in to the page with it.
+
+What happens to the keys:
+
+| The keys are | When | What the command does |
+|---|---|---|
+| Unlocked | Someone signed in since the last power-on | Keeps every key, and locks them with the new password |
+| Locked | Nobody has signed in since the last power-on | Says so and stops, unless you type `START OVER` |
+
+`START OVER` begins an empty key file, and every radio then needs a new UKEK loaded by keyloader. The old files stay in `/etc/dvm`, ending in `.locked-` and the date, in case the password turns up.
+
+Backups made before a reset still open with the password from back then. Keep an export somewhere safe.
 
 Someone with root on a running, unlocked machine can still read the keys. If the machine uses swap, encrypt it or turn it off.
 

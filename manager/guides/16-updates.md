@@ -1,14 +1,22 @@
 # Updates
 
-**Updates** shows the three things that can be updated, in the order to do them.
+**Updates** shows three separate things, in the order to do them. Each one says **Up to date** or **Update needed**. Updating the first does not update the second.
 
 | Item | Where it comes from | What stops meanwhile |
 |---|---|---|
 | DVM Manager | The `dvm-suite` folder on this machine, by `git pull` | The page, for a few seconds |
-| DVM programs | DVMProject's source, built here with our fixes | Nothing, until they restart at the end |
+| DVM programs: the FNE, dvmhost, the bridge and the patch | Ready-made from GitHub: DVMProject's source with our fixes | Radios drop for a few seconds at the end, when the changed programs restart |
 | Hat firmware | DVMProject's dvmfirmware-hs, already built and included | The radio side, for about two minutes |
 
 Press **Check now** to look for a newer DVM Manager. Nothing installs by itself.
+
+Below the list is what is new, and whether you need it. **What earlier updates brought** holds the rest.
+
+## Progress and logs
+
+- A running update shows at the top of every page, with the step it is on. You can leave the page or close the browser.
+- **View log** on each row opens the log of its last run, with the result and the time. **Copy log** copies all of it.
+- If an update fails, every page says so for a day, with a button to its log.
 
 ## DVM Manager
 
@@ -19,7 +27,15 @@ Git runs as the person who owns the folder and uses their GitHub sign-in. If Git
 
 ## DVM programs
 
-**Build and restart** appears when this version of DVM Manager comes with a newer DVM or new fixes. It takes about as long as the first build did. Each program that was running restarts at the end.
+**Update and restart** appears when this version of DVM Manager comes with a newer DVM or new fixes. Until you press it, the old programs keep running, and every page says so.
+
+1. It downloads the programs for this kind of machine, 64-bit ARM or 64-bit PC.
+2. It checks the file's SHA-256 against the one that came with DVM Manager. If they differ, the file is thrown away.
+3. It installs the programs that changed, and restarts only those.
+
+If GitHub has none for this machine, cannot be reached, or the check fails, it builds them here instead. That is slow on a Pi. **Build on this machine** does the same on purpose.
+
+GitHub builds them in the open: `.github/workflows/programs.yml`. Each download holds DVM's license, the patches and the exact commit.
 
 A new DVM release shows up here only after it passes DVM Manager's tests.
 
@@ -67,6 +83,8 @@ MMDVM_HS_Hat and MMDVM_HS_Dual_Hat boards with a 14.7456 MHz oscillator, on a Ra
 ```
 cd dvm-suite && git pull && cd manager && sudo ./install.sh
 cat /var/log/dvm-job/manager.log
+cat /var/log/dvm-job/install.log
 cat /var/log/dvm-job/firmware.log
+cat /opt/dvm/bin/commit          # the DVM commit, then our build number
 ls /var/lib/dvm-firmware
 ```

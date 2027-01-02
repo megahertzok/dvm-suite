@@ -89,7 +89,9 @@ If one is broken, fix it before anything else.
 | Board red on a Pi hat | Skipped the reboot, or the board is not seated | `ls -l /dev/ttyAMA0` and `/proc/cmdline` |
 | Firmware red | Stock MMDVM firmware | Channel, Identify the board |
 | Radio not heard | Wrong NAC or frequency, or tuning is off | Compare the codeplug with Channel |
-| Key messages fail, voice is fine | Error rate over 1% | The error rate on Channel |
+| Key messages fail, voice is fine | Blocks lost on the air, and a DVM build without fix 5 below | `exceeded retries` in the log, and `/opt/dvm/bin/commit` ends in less than `-5` |
+| The page was updated but a fix is not there | The DVM programs are separate and were not updated | **Updates**, row 2 |
+| Password lost | | `sudo dvm-manager reset-password`, before any reboot |
 | Ready to rekey, but nothing arrives | Data is off for the channel, or the radio is using IP | The log, while requesting |
 | Temporary key rejected | UKEK in the radio is from an older load sheet | Compare the key ID in the radio with the load sheet |
 | Temporary key accepted, then the voice key answers `status = $06 (FAILED_TO_DECRYPT)` | A DVM build without fix 4 below | `/opt/dvm/bin/commit` ends in less than `-4` |
@@ -101,16 +103,17 @@ If one is broken, fix it before anything else.
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
 
-## Six DVM bugs it works around
+## Seven DVM bugs it works around
 
-All are in release 2026-11-28. The patches are in `fixes/`. When one changes, raise `FIXES` in `dvm-job` and `BUILD` in `dvmm/jobs.py`, so the page offers a rebuild.
+All are in release 2026-11-28. The patches are in `fixes/`. When one changes, follow *Shipping a new build* below.
 
 1. **The FNE stops when it answers a radio's IP data.** `Assembler::assemble()` asserts that user data is not null, but an acknowledgment has none. Release builds keep the assert. `fixes/1-fne-ip-data-crash.patch` removes that one line. The code after it already handles null.
 2. **dvmhost sends no data on a simplex board.** `Data::writeRF_PDU()` queues the packet only when `system.duplex` is true, but the log says "transmitting network PDU" either way. Every registration answer, acknowledgment and key message is lost, so no rekey can work. Voice is not affected. `fixes/2-simplex-data-transmit.patch` always queues it, and keeps local repeat for duplex only. `tests/test_hat.py` proves it with a pretend board.
 3. **The FNE never acknowledges a conventional data registration.** The request is a confirmed packet, so the radio waits for a link-layer ACK, resends the same packet (an APX tries 4 times, 3.3 s apart, by default), then says "reg failed". DVM sends that ACK for trunked registration but not here. `fixes/3-registration-ack.patch` adds it.
 4. **The rekey after a warm start wraps voice keys with the temporary key.** The temporary key is a TEK. An APX accepts the warm start, then answers the rekey with Failed to Decrypt. `fixes/4-rekey-key-wrap.patch` wraps them with the UKEK, and keeps the temporary key for the outer encryption and the MAC. It also accepts the radio's answer under the temporary key. DVM's own unit test expects the old behavior (`rekey->getKId() == temporaryKId`). `tests/test_hat.py` runs the whole exchange.
-5. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
-6. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
+5. **Lost blocks end a rekey.** A key message is 7 blocks. When a radio misses some, it answers with a list (response class 2, type 0, and a block of 64 flags: the low bit of the first octet is block 0, and a clear bit is missing). DVM ignores the list, sends the whole packet twice and gives up. At 0.5% bit errors a 7-block packet is lost about 4 times in 5, so that rarely works. The other way, DVM asks for a resend as class 2, type 1 with no list, and an APX waits about 9 seconds before it answers that. The KMF meanwhile gives up after 10 seconds. `fixes/5-resend-lost-blocks.patch` sends just the missing blocks (full message flag clear) up to 4 times, falls back to the whole packet if the radio names the same blocks three times running, asks for its own missing blocks with the standard list and merges them, and raises the KMF wait to 30 seconds. `tests/test_hat.py` covers all of it. Whether an APX keeps its good blocks between resends has not been seen on a real radio yet.
+6. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
+7. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
 
 ## Seen working on real hardware
 
@@ -142,10 +145,20 @@ If a person gets one of these working, ask them to write it down here.
 | `dvmm/diag.py` | The Diagnose checks |
 | `dvmm/feeds.py` | MQTT and syslog |
 | `dvmm/ekc.py`, `dvmm/vault.py` | The encrypted key file, and its sealed password |
-| `dvm-job` | The only code that runs as root after install |
+| `dvm-job` | The only code that runs as root after install, apart from `cli.py` |
+| `cli.py` | `sudo dvm-manager reset-password` |
+| `changes.json` | What each version brought. The Updates page shows it. |
+| `programs.json` | Where the ready-made DVM programs are, and their SHA-256 |
 | `static/index.html` | The whole page |
 
-Before you change it: never write a key, a UKEK or the key file password to disk in the clear, and never widen what an access token or the sudo rule can do without saying so. Run all four tests in `tests/`. If a feature changes, change its guide in the same commit.
+Before you change it: never write a key, a UKEK or the key file password to disk in the clear, and never widen what an access token or the sudo rule can do without saying so. Run all the tests in `tests/`. If a feature changes, change its guide in the same commit.
+
+## Shipping a new build
+
+1. Raise `FIXES` in `dvm-job` and in `dvmm/jobs.py`. They must match.
+2. Add an entry at the top of `programs` in `changes.json` with the same number. Say who needs it. For a change to the page alone, add one under `manager` instead.
+3. Push. `.github/workflows/programs.yml` builds the programs on a release named `programs-COMMIT-FIXES` and prints a new `programs.json`.
+4. Put that in `programs.json` and push again. Until then, machines build the programs themselves.
 
 ## Adopting a new DVM release
 
@@ -153,7 +166,7 @@ Before you change it: never write a key, a UKEK or the key file password to disk
 
 1. Read **What changed**. Add a control for each new command, and check the rekey log patterns in `dvmm/events.py`.
 2. Update the guides for anything that changed.
-3. Put the new commit in `dvm-job` and in `dvmm/jobs.py`, with its release date.
+3. Put the new commit in `dvm-job` and in `dvmm/jobs.py`, with its release date. Then follow *Shipping a new build*.
 4. Copy the new example files into `templates/`.
 5. Run `tools/upstream.py baseline` on the new source, so the next comparison starts from here.
 6. Run all the tests. Machines then offer the update under System.

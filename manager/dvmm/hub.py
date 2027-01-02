@@ -62,7 +62,7 @@ class Hub:
             return None
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode='w:gz') as t:
-            for f in ('dvm_manager.py', 'dvmm', 'static', 'templates', 'guides', 'fixes', 'firmware', 'hat_flash.py', 'dvm-job', 'install.sh'):
+            for f in ('dvm_manager.py', 'dvmm', 'static', 'templates', 'guides', 'fixes', 'firmware', 'hat_flash.py', 'cli.py', 'changes.json', 'programs.json', 'dvm-job', 'install.sh'):
                 t.add(os.path.join(HERE, f), f, filter=lambda i: None if '__pycache__' in i.name else i)
         # one function, so a download cut short does nothing
         return ('#!/usr/bin/env bash\nset -euo pipefail\ngo() {\nD=$(mktemp -d)\nbase64 -d > "$D/m.tgz" <<\'DVM_END\'\n%s\nDVM_END\n'

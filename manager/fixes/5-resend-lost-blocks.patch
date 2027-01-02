@@ -1,0 +1,331 @@
+diff --git a/src/fne/network/P25OTARService.cpp b/src/fne/network/P25OTARService.cpp
+index e99eeca..d90f615 100644
+--- a/src/fne/network/P25OTARService.cpp
++++ b/src/fne/network/P25OTARService.cpp
+@@ -58,8 +58,9 @@ using namespace p25::kmm;
+ // TIA-102.AACA-D section 7 permits the RK3 tTO response timer to be configured
+ // from 5 through 90 seconds (5-second default) - Harris subscribers can require
+ // more than the default to originate the encrypted Warm-Start acknowledgment so we
+-// set 10 seconds as the timeout value
+-#define WARM_START_TIMEOUT_MS 10000U
++// a radio needs about 7 seconds to answer a clean message, and up to 4 resends
++// at 2 to 3 seconds each when blocks are lost
++#define WARM_START_TIMEOUT_MS 30000U
+ 
+ // ---------------------------------------------------------------------------
+ //  Global Functions
+diff --git a/src/host/p25/packet/Data.cpp b/src/host/p25/packet/Data.cpp
+index 1ca0604..e878786 100644
+--- a/src/host/p25/packet/Data.cpp
++++ b/src/host/p25/packet/Data.cpp
+@@ -35,7 +35,7 @@ using namespace p25::packet;
+ //  Constants
+ // ---------------------------------------------------------------------------
+ 
+-const uint8_t MAX_PDU_RETRY_CNT = 2U;
++const uint8_t MAX_PDU_RETRY_CNT = 4U;
+ const uint32_t SNDCP_READY_TIMEOUT = 10U;
+ const uint32_t SNDCP_STANDBY_TIMEOUT = 60U;
+ 
+@@ -171,14 +171,13 @@ bool Data::process(uint8_t* data, uint32_t len)
+                         LogInfoEx(LOG_RF, P25_PDU_STR ", ISP, response, OSP ACK RETRY, llId = %u",
+                             m_rfAssembler->dataHeader.getLLId());
+ 
+-                        // really this is supposed to check the bit field in the included response 
+-                        // and only return those bits -- but we're responding with the entire previous packet...
++                        // the radio keeps the blocks it has and lists the ones it still needs
+                         uint32_t retryLlId = m_rfAssembler->dataHeader.getLLId();
+                         auto retry = m_retryPDUState.find(retryLlId);
+                         if (retry != m_retryPDUState.end() && retry->second.bitLength > 0U && !retry->second.data.empty()) {
+                             if (retry->second.retryCount < MAX_PDU_RETRY_CNT) {
+                                 m_p25->writeRF_Preamble();
+-                                queueRF_PDU(retry->second.data.data(), retry->second.bitLength, false, true, retryLlId, false);
++                                retryRF_PDU(retry->second, retryLlId);
+                                 retry->second.retryCount++;
+                             }
+                             else {
+@@ -230,6 +229,12 @@ bool Data::process(uint8_t* data, uint32_t len)
+             uint32_t bitLength = ((blocksToFollow + 1U) * P25_PDU_FEC_LENGTH_BITS) + P25_PREAMBLE_LENGTH_BITS;
+ 
+             if (m_rfPDUBits >= bitLength) {
++                // blocks we asked to have sent again go back into the packet they came from
++                if (mergeRetryBlocks()) {
++                    blocksToFollow = m_rfAssembler->dataHeader.getBlocksToFollow();
++                    bitLength = ((blocksToFollow + 1U) * P25_PDU_FEC_LENGTH_BITS) + P25_PREAMBLE_LENGTH_BITS;
++                }
++
+                 for (uint32_t i = P25_PREAMBLE_LENGTH_BITS + P25_PDU_FEC_LENGTH_BITS; i < bitLength; i += P25_PDU_FEC_LENGTH_BITS) {
+                     LogDebugEx(LOG_P25, "Data::process()", "blocksToFollow = %u, bitLength = %u, rfPDUBits = %u, rfPDUCount = %u", blocksToFollow, bitLength, m_rfPDUBits, m_rfPDUCount);
+                     ::memset(buffer, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
+@@ -268,16 +273,14 @@ bool Data::process(uint8_t* data, uint32_t len)
+                 m_rfAssembler->getUserData(m_rfPduUserData);
+ 
+                 // never expose a partially decoded or CRC-invalid confirmed packet to
+-                // registration, routing, or the IP side -- a response without a bitmap
+-                // requests a conservative whole-PDU retry; selective retry can be added
+-                // later without weakening this integrity boundary
++                // registration, routing, or the IP side -- keep the blocks that did
++                // arrive, and list the missing ones in the response
+                 if (m_rfAssembler->dataHeader.getFormat() == PDUFormatType::CONFIRMED && (m_rfAssembler->getUndecodableBlockCount() > 0U || m_rfAssembler->getPacketCRCFailed())) {
+-                    const uint8_t responseClass = m_rfAssembler->getUndecodableBlockCount() > 0U ? PDUAckClass::ACK_RETRY : PDUAckClass::NACK;
+-                    const uint8_t responseType = m_rfAssembler->getUndecodableBlockCount() > 0U ? PDUAckType::ACK : PDUAckType::NACK_PACKET_CRC;
+-
+-                    writeRF_PDU_Ack_Response(responseClass, responseType,
+-                        m_rfAssembler->dataHeader.getNs(), m_rfAssembler->dataHeader.getLLId(),
+-                        m_rfAssembler->getExtendedAddress(), m_rfAssembler->dataHeader.getSrcLLId());
++                    if (!requestRetryBlocks()) {
++                        writeRF_PDU_Ack_Response(PDUAckClass::NACK, PDUAckType::NACK_PACKET_CRC,
++                            m_rfAssembler->dataHeader.getNs(), m_rfAssembler->dataHeader.getLLId(),
++                            m_rfAssembler->getExtendedAddress(), m_rfAssembler->dataHeader.getSrcLLId());
++                    }
+ 
+                     m_rfPDUCount = 0U;
+                     m_rfPDUBits = 0U;
+@@ -1033,6 +1036,172 @@ bool Data::getResponseDataBlock(const uint8_t* rfPDU, uint32_t rfPDUBits, uint8_
+     return true;
+ }
+ 
++/* Helper to send a radio the blocks of a tracked PDU it did not receive. */
++
++void Data::retryRF_PDU(RetryPDUState& retry, uint32_t llId)
++{
++    const uint32_t total = (retry.bitLength - P25_PREAMBLE_LENGTH_BITS) / P25_PDU_FEC_LENGTH_BITS - 1U;
++
++    // selective retry flags [TIA-102.BAAA]: 8 octets and a CRC-32, block 0 is the low bit
++    // of the first octet, and a clear bit is a block the radio does not have
++    std::vector<uint32_t> missing;
++    uint8_t coded[P25_PDU_FEC_LENGTH_BYTES];
++    uint8_t flags[P25_PDU_UNCONFIRMED_LENGTH_BYTES];
++    edac::Trellis trellis;
++    if (m_rfAssembler->dataHeader.getBlocksToFollow() > 0U && total <= 64U &&
++        getResponseDataBlock(m_rfPDU, m_rfPDUBits, coded) && trellis.decode12(coded, flags) &&
++        edac::CRC::checkCRC32(flags, P25_PDU_UNCONFIRMED_LENGTH_BYTES)) {
++        for (uint32_t i = 0U; i < total; i++) {
++            if ((flags[i / 8U] & (1U << (i % 8U))) == 0U)
++                missing.push_back(i);
++        }
++    }
++
++    // a radio that asks twice for the same blocks is not keeping the others; send it everything
++    const bool stuck = retry.sameCount >= 1U && missing == retry.missing;
++    retry.sameCount = (missing == retry.missing) ? retry.sameCount + 1U : 0U;
++    retry.missing = missing;
++
++    DataHeader header;
++    uint8_t block[P25_PDU_FEC_LENGTH_BYTES];
++    ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++    Utils::getBitRange(retry.data.data(), block, P25_PREAMBLE_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++
++    if (missing.empty() || missing.size() == total || stuck || !header.decode(block)) {
++        LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, resending all %u blocks, llId = %u, attempt = %u", total, llId, retry.retryCount + 1U);
++        queueRF_PDU(retry.data.data(), retry.bitLength, false, true, llId, false);
++        return;
++    }
++
++    std::string list;
++    for (uint32_t i : missing)
++        list += (list.empty() ? "" : " ") + std::to_string(i);
++    LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, resending blocks %s of %u, llId = %u, attempt = %u", list.c_str(), total, llId, retry.retryCount + 1U);
++
++    // the full message flag is clear when only part of a packet is sent
++    header.setFullMessage(false);
++    header.setBlocksToFollow((uint8_t)missing.size());
++
++    const uint32_t bitLength = P25_PREAMBLE_LENGTH_BITS + ((uint32_t)missing.size() + 1U) * P25_PDU_FEC_LENGTH_BITS;
++    std::vector<uint8_t> pdu((bitLength / 8U) + 1U, 0U);
++    ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++    header.encode(block);
++    Utils::setBitRange(block, pdu.data(), P25_PREAMBLE_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++
++    uint32_t offset = P25_PREAMBLE_LENGTH_BITS + P25_PDU_FEC_LENGTH_BITS;
++    for (uint32_t i : missing) {
++        ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++        Utils::getBitRange(retry.data.data(), block, P25_PREAMBLE_LENGTH_BITS + (i + 1U) * P25_PDU_FEC_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++        Utils::setBitRange(block, pdu.data(), offset, P25_PDU_FEC_LENGTH_BITS);
++        offset += P25_PDU_FEC_LENGTH_BITS;
++    }
++
++    queueRF_PDU(pdu.data(), bitLength, false, true, llId, false);
++}
++
++/* Helper to ask a radio for the blocks of the PDU just received that could not be decoded. */
++
++bool Data::requestRetryBlocks()
++{
++    DataHeader& header = m_rfAssembler->dataHeader;
++    const uint32_t total = header.getBlocksToFollow();
++    if (m_rfAssembler->getUndecodableBlockCount() == 0U || total == 0U || total > 64U)
++        return false;
++
++    uint8_t flags[P25_PDU_CONFIRMED_DATA_LENGTH_BYTES];
++    ::memset(flags, 0x00U, sizeof(flags));
++    ::memset(flags, 0xFFU, 8U);
++
++    std::string list;
++    for (uint32_t i = 0U; i < total; i++) {
++        uint8_t coded[P25_PDU_FEC_LENGTH_BYTES];
++        ::memset(coded, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++        Utils::getBitRange(m_rfPDU, coded, P25_PREAMBLE_LENGTH_BITS + (i + 1U) * P25_PDU_FEC_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++
++        DataBlock dataBlock;
++        if (!dataBlock.decode(coded, header)) {
++            flags[i / 8U] &= ~(1U << (i % 8U));
++            list += (list.empty() ? "" : " ") + std::to_string(i);
++        }
++    }
++    edac::CRC::addCRC32(flags, P25_PDU_UNCONFIRMED_LENGTH_BYTES);
++
++    // keep what arrived
++    m_rfPartialPDU.llId = header.getLLId();
++    m_rfPartialPDU.ns = header.getNs();
++    m_rfPartialPDU.at = std::chrono::steady_clock::now();
++    m_rfPartialPDU.bitLength = P25_PREAMBLE_LENGTH_BITS + (total + 1U) * P25_PDU_FEC_LENGTH_BITS;
++    m_rfPartialPDU.data.assign(m_rfPDU, m_rfPDU + (m_rfPartialPDU.bitLength / 8U) + 1U);
++
++    LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, response, asking for blocks %s of %u again, llId = %u, n = %u", list.c_str(), total, header.getLLId(), header.getNs());
++
++    const uint32_t bitLength = (2U * P25_PDU_FEC_LENGTH_BITS) + P25_PREAMBLE_LENGTH_BITS;
++    std::vector<uint8_t> data((bitLength / 8U) + 1U, 0U);
++    uint8_t block[P25_PDU_FEC_LENGTH_BYTES];
++
++    DataHeader rspHeader;
++    rspHeader.setFormat(PDUFormatType::RSP);
++    rspHeader.setMFId(header.getMFId());
++    rspHeader.setOutbound(true);
++    rspHeader.setResponseClass(PDUAckClass::ACK_RETRY);
++    rspHeader.setResponseType(PDUAckType::RETRY);
++    rspHeader.setResponseStatus(header.getNs());
++    rspHeader.setLLId(header.getLLId());
++    rspHeader.setFullMessage(!m_rfAssembler->getExtendedAddress());
++    if (m_rfAssembler->getExtendedAddress())
++        rspHeader.setSrcLLId(header.getSrcLLId());
++    rspHeader.setBlocksToFollow(1U);
++    ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++    rspHeader.encode(block);
++    Utils::setBitRange(block, data.data(), P25_PREAMBLE_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++
++    edac::Trellis trellis;
++    ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++    trellis.encode12(flags, block);
++    Utils::setBitRange(block, data.data(), P25_PREAMBLE_LENGTH_BITS + P25_PDU_FEC_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++
++    queueRF_PDU(data.data(), bitLength);
++    return true;
++}
++
++/* Helper to put the blocks of a partial retry back into the PDU they belong to. */
++
++bool Data::mergeRetryBlocks()
++{
++    DataHeader& header = m_rfAssembler->dataHeader;
++    if (header.getFormat() != PDUFormatType::CONFIRMED || header.getFullMessage() || m_rfPartialPDU.data.empty())
++        return false;
++    if (header.getLLId() != m_rfPartialPDU.llId || header.getNs() != m_rfPartialPDU.ns ||
++        std::chrono::steady_clock::now() - m_rfPartialPDU.at > std::chrono::seconds(30))
++        return false;
++
++    const uint32_t total = (m_rfPartialPDU.bitLength - P25_PREAMBLE_LENGTH_BITS) / P25_PDU_FEC_LENGTH_BITS - 1U;
++    std::string list;
++    for (uint32_t i = 0U; i < header.getBlocksToFollow(); i++) {
++        uint8_t coded[P25_PDU_FEC_LENGTH_BYTES];
++        ::memset(coded, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++        Utils::getBitRange(m_rfPDU, coded, P25_PREAMBLE_LENGTH_BITS + (i + 1U) * P25_PDU_FEC_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++
++        DataBlock dataBlock;
++        if (dataBlock.decode(coded, header) && dataBlock.getSerialNo() < total) {
++            Utils::setBitRange(coded, m_rfPartialPDU.data.data(), P25_PREAMBLE_LENGTH_BITS + (dataBlock.getSerialNo() + 1U) * P25_PDU_FEC_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++            list += (list.empty() ? "" : " ") + std::to_string(dataBlock.getSerialNo());
++        }
++    }
++    LogInfoEx(LOG_RF, P25_PDU_STR ", ISP, got blocks %s again, llId = %u, n = %u", list.empty() ? "(none)" : list.c_str(), header.getLLId(), header.getNs());
++
++    // carry on as if the whole packet had just arrived
++    ::memset(m_rfPDU, 0x00U, P25_PDU_FRAME_LENGTH_BYTES + 2U);
++    ::memcpy(m_rfPDU, m_rfPartialPDU.data.data(), m_rfPartialPDU.data.size());
++    m_rfPDUBits = m_rfPartialPDU.bitLength;
++    m_rfPartialPDU.data.clear();
++
++    uint8_t block[P25_PDU_FEC_LENGTH_BYTES];
++    ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
++    Utils::getBitRange(m_rfPDU, block, P25_PREAMBLE_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
++    return m_rfAssembler->disassemble(block, P25_PDU_FEC_LENGTH_BYTES, true);
++}
++
+ /* Write data processed from RF to the network. */
+ 
+ void Data::writeNetwork(const uint8_t currentBlock, const uint8_t* data, uint32_t len, bool lastBlock)
+@@ -1142,6 +1311,8 @@ bool Data::writeRF_PDU(const uint8_t* pdu, uint32_t bitLength, bool imm, bool ac
+         retry.data.assign(pdu, pdu + retryByteLength);
+         retry.bitLength = bitLength;
+         retry.retryCount = 0U;
++        retry.sameCount = 0U;
++        retry.missing.clear();
+     } else if (ackRetry) {
+         LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, ack retry, bitLength = %u", bitLength);
+     }
+diff --git a/src/host/p25/packet/Data.h b/src/host/p25/packet/Data.h
+index 8ae8c7c..ac2e704 100644
+--- a/src/host/p25/packet/Data.h
++++ b/src/host/p25/packet/Data.h
+@@ -27,6 +27,7 @@
+ #include "common/Timer.h"
+ #include "p25/Control.h"
+ 
++#include <chrono>
+ #include <cstdio>
+ #include <deque>
+ #include <mutex>
+@@ -166,9 +167,29 @@ namespace p25
+                  * @brief Number of times the PDU has been retried.
+                  */
+                 uint8_t retryCount = 0U;
++                /**
++                 * @brief Blocks the radio last said it was missing.
++                 */
++                std::vector<uint32_t> missing;
++                /**
++                 * @brief Number of times in a row it listed the same ones.
++                 */
++                uint8_t sameCount = 0U;
+             };
+             std::unordered_map<uint32_t, RetryPDUState> m_retryPDUState;
+ 
++            /**
++             * @brief Structure holding a received PDU while the radio sends its bad blocks again.
++             */
++            struct PartialPDU {
++                uint32_t llId = 0U;
++                uint8_t ns = 0U;
++                std::vector<uint8_t> data;
++                uint32_t bitLength = 0U;
++                std::chrono::steady_clock::time_point at;
++            };
++            PartialPDU m_rfPartialPDU;
++
+             struct PendingPDU {
+                 std::vector<uint8_t> data;
+                 uint32_t bitLength = 0U;
+@@ -236,6 +257,23 @@ namespace p25
+              */
+             static bool getResponseDataBlock(const uint8_t* rfPDU, uint32_t rfPDUBits, uint8_t* block);
+ 
++            /**
++             * @brief Helper to send a radio the blocks of a tracked PDU it did not receive.
++             * @param retry Retry state of the PDU.
++             * @param llId Logical Link ID.
++             */
++            void retryRF_PDU(RetryPDUState& retry, uint32_t llId);
++            /**
++             * @brief Helper to ask a radio for the blocks of the PDU just received that could not be decoded.
++             * @returns bool True, if the request was queued, otherwise false.
++             */
++            bool requestRetryBlocks();
++            /**
++             * @brief Helper to put the blocks of a partial retry back into the PDU they belong to.
++             * @returns bool True, if the received PDU now holds the whole packet, otherwise false.
++             */
++            bool mergeRetryBlocks();
++
+             /**
+              * @brief Write data processed from RF to the network.
+              * @param currentBlock Current Block ID.

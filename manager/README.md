@@ -4,7 +4,7 @@ A web page that installs, sets up and troubleshoots a [DVMProject](https://githu
 
 Built on DVMProject's work, but separate from it and unofficial. See [CREDITS.md](../CREDITS.md).
 
-**State of testing:** passes its tests against the real DVM programs, with a pretend radio. Not yet tested on a real Pi, board or radio.
+**State of testing:** passes its tests against the real DVM programs, with a pretend radio. On a Raspberry Pi 4 with an MMDVM dual hat and an APX 8000, everything up to the warm start of a rekey works. A finished rekey on a real radio has not been seen yet.
 
 ## Install
 
@@ -16,8 +16,6 @@ git clone -b dvm-manager https://github.com/megahertzok/dvm-suite
 cd dvm-suite/manager
 sudo ./install.sh
 ```
-
-The repo is private for now, so git asks for a sign-in. Use a read-only access token as the password.
 
 It prints an address and a setup code. Open the address and follow the page. Full steps are in [Install on a Pi or server](guides/02-install.md).
 
@@ -45,7 +43,7 @@ It prints an address and a setup code. Open the address and follow the page. Ful
 The web page runs as its own user, not as root. Its sudo rule allows only these:
 
 - start, stop and restart the four DVM programs
-- run three fixed jobs in [dvm-job](dvm-job): install DVM, free the Pi's serial port, and reboot
+- run the fixed jobs in [dvm-job](dvm-job): install or update DVM, update DVM Manager, flash the hat, free the Pi's serial port, and reboot
 
 The FNE gets one network right so it can make its tunnel for rekeying over IP.
 
@@ -53,6 +51,7 @@ The FNE gets one network right so it can make its tunnel for rekeying over IP.
 
 ```bash
 python3 tests/test_tracker.py
+python3 tests/test_reset.py
 python3 tests/test_board.py
 python3 tests/test_live.py  /folder/with/dvm-programs
 sudo python3 tests/test_suite.py /folder/with/dvm-programs /path/to/radio

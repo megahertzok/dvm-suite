@@ -52,3 +52,24 @@ for x in ('HELLO (Hello), llId = 48207, flag = $01 (rekey requested with UKEK), 
 t = [s['title'] for s in e.rekeys()[0]['steps']]
 assert len(t) == 3 and '1001 dec (03E9 hex)' in t[2] and 'failed to decrypt' in t[2], t
 print('lines without a time ok')
+
+# Lost blocks, in the words dvmhost uses, must not be called "no answer".
+def lost(rows):
+    e, t0 = Events(), time.time() - 20
+    for i, (src, x) in enumerate(rows):
+        t = time.localtime(t0 + i)
+        e.feed(src, time.strftime('I: %Y-%m-%d %H:%M:%S.000 ', t) + ('(P25) ' if src == 'fne' else '(RF) ') + x)
+    return e.rekeys()[0]
+KM, PD = 'P25, KMM (Key Management Message), ', 'P25, PDU (Packet Data Unit), '
+ask = ('fne', KM + 'KMM, HELLO (Hello), llId = 48207, flag = $01 (rekey requested with UKEK), auth = 0, MN = 0')
+send = ('fne', KM + 'KMM, REKEY_CMD (Rekey Command), llId = 9999999, kId = $F001, RSI = 48207, batch = 1/1, keyCount = 1, moreToFollow = 0')
+s = lost([ask, ('host', PD + 'OSP, response, asking for blocks 0 1 of 3 again, llId = 48207, n = 2'), ('host', PD + 'ISP, got blocks 0 1 again, llId = 48207, n = 2'), send,
+          ('host', PD + 'OSP, resending blocks 2 5 6 of 7, llId = 48207, attempt = 1'), ('host', PD + 'OSP, resending blocks 5 of 7, llId = 48207, attempt = 2'),
+          ('host', PD + 'ISP, response, OSP ACK RETRY, llId = 48207, exceeded retries, undeliverable'), ('fne', KM + 'rekey transaction timed out, RSI = 48207')])
+t = [x['title'] for x in s['steps']]
+assert t[1:] == ['Got the missing blocks', 'Sent 1 key(s), waiting on the radio', 'Radio still missed blocks after the last try', 'Ran out of time while blocks were being lost'], t
+assert s['result'] == 'fail' and 'UKEK' not in s['steps'][-1]['fix'], s
+s = lost([ask, send, ('host', PD + 'OSP, resending blocks 2 5 of 7, llId = 48207, attempt = 1'), ('fne', KM + 'KMM, REKEY_ACK (Rekey Acknowledge), llId = 48207, ackMessageId = $1E, numOfStatus = 1'),
+          ('fne', KM + 'KMM, REKEY_ACK (Rekey Acknowledge), llId = 48207, algId = $84, kId = $03E9, status = $00 (CMD_PERFORMED (Command Performed))')])
+assert s['result'] == 'ok' and 'missed 2 of 7 blocks' in s['steps'][2]['title'], s
+print('lost blocks ok')

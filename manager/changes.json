@@ -1,0 +1,35 @@
+{
+ "about": "What each version brought, newest first. Raise n by one. 'programs' n is FIXES in dvm-job. 'in' lists what has to be updated: fne, host, bridge, patch.",
+ "programs": [
+  {"n": 5, "date": "2027-01-01", "in": ["fne", "host"],
+   "matters": "Yes, if a rekey gets partway and then times out.",
+   "items": [
+    ["Fixed", "When a radio loses part of a key message, dvmhost sends just the missing blocks again, up to 4 times. Before, it sent the whole message twice and gave up."],
+    ["Fixed", "When the radio's answer arrives damaged, dvmhost asks for the bad blocks in the standard P25 way and puts them back together."],
+    ["Better", "The KMF waits 30 seconds for a radio. It was 10, which is not enough when blocks are lost."],
+    ["Better", "The log names the blocks that were lost and sent again."]]},
+  {"n": 4, "date": "2027-01-01", "in": ["fne"],
+   "matters": "Yes, if a radio answers Failed to Decrypt.",
+   "items": [["Fixed", "Voice keys are locked with the radio's UKEK after a warm start, as an APX expects."]]},
+  {"n": 3, "date": "2026-12-31", "in": ["fne", "host"],
+   "matters": "Yes, for any rekey on a simplex board.",
+   "items": [
+    ["Fixed", "The FNE acknowledges a radio's data registration, which cures reg failed on APX radios."],
+    ["Fixed", "dvmhost sends data on a simplex board. The released version only logs that it did."],
+    ["Fixed", "The FNE no longer stops when a radio sends IP data."]]}
+ ],
+ "manager": [
+  {"n": 2, "date": "2027-01-01", "programs": 5,
+   "items": [
+    ["New", "DVM programs come ready-made from GitHub, so the Pi no longer has to build them. Each download is checked before it is used."],
+    ["New", "This page says what needs updating, what changed, and whether it matters to you."],
+    ["New", "Progress shows at the top of every page, and each update keeps its log under View log."],
+    ["New", "A lost password can be reset with sudo dvm-manager reset-password."],
+    ["Fixed", "A key shown on screen has no spaces in it, even when you select it by hand."],
+    ["Better", "The Rekeying page says when blocks were lost and sent again, instead of calling it no answer."]]},
+  {"n": 1, "date": "2027-01-01", "programs": 4,
+   "items": [
+    ["Better", "Every ID shows in decimal and hex, and every ID box takes either."],
+    ["Fixed", "Some key files could not be read by the FNE, which left the KMF with no keys."]]}
+ ]
+}

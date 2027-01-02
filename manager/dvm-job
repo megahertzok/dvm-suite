@@ -4,7 +4,7 @@
 set -euo pipefail
 DVM_REPO=https://github.com/DVMProject/dvmhost
 DVM_COMMIT=a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c   # release 2026-11-28
-FIXES=4   # raise this when fixes/ changes, here and in dvmm/jobs.py
+FIXES=5   # raise this when fixes/ changes, here and in dvmm/jobs.py
 HERE=$(cd "$(dirname "$0")" && pwd)
 ALL='dvmfne dvmhost dvmbridge dvmpatch'
 JOB=${1:-}; BIN=/opt/dvm/bin; WORK=/var/lib/dvm-build
@@ -13,42 +13,93 @@ install -d -m 755 /var/log/dvm-job
 exec > "/var/log/dvm-job/$JOB.log" 2>&1
 trap 'rc=$?; if [ $rc = 0 ]; then echo "JOB OK"; else echo "JOB FAILED ($rc)"; fi' EXIT
 say() { printf '\n==> %s\n' "$*"; }
+STEP=0 STEPS=0
+step() { STEP=$((STEP + 1)); say "[$STEP/$STEPS] $*"; }
 
-install_job() {
-  local want=() b
-  for b in $ALL; do if grep -qx "$b" /etc/dvm/wanted; then want+=("$b"); fi; done
-  [ ${#want[@]} -gt 0 ] || { echo "Nothing was picked."; exit 1; }
-  echo "Installing: ${want[*]}"
-  say "Installing build tools"
+# Programs GitHub already built. programs.json came with DVM Manager and holds
+# the SHA-256 of each one, so a changed download is refused.
+download() {
+  [ -f "$HERE/programs.json" ] || { echo "No ready-made programs came with this version."; return 1; }
+  python3 -I - "$HERE/programs.json" "$DVM_COMMIT-$FIXES" "$(uname -m)" "$1" <<'PY'
+import hashlib, io, json, os, subprocess, sys, tarfile, urllib.request
+have, build, machine, out = json.load(open(sys.argv[1])), *sys.argv[2:]
+def no(why): print(why); sys.exit(1)
+f = (have.get('files') or {}).get({'aarch64': 'arm64', 'x86_64': 'amd64'}.get(machine))
+if have.get('build') != build or not f: no('GitHub has no ready-made programs for this version and a %s machine.' % machine)
+if not f['url'].startswith('https://github.com/'): no('That download is not on GitHub.')
+print('Downloading %.1f MB' % (f['size'] / 1e6), flush=True)
+try:
+    data = urllib.request.urlopen(f['url'], timeout=60).read(f['size'] + 1)
+except OSError as e:
+    no('GitHub did not answer: %s' % e)
+if hashlib.sha256(data).hexdigest() != f['sha256']: no('The download does not match its fingerprint, so it was thrown away.')
+print('The fingerprint matches.')
+with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as t:
+    for name in ('dvmfne', 'dvmhost', 'dvmbridge', 'dvmpatch'):
+        p = os.path.join(out, name)
+        with open(p, 'wb') as o: o.write(t.extractfile(name).read())
+        os.chmod(p, 0o755)
+        if 'not found' in subprocess.run(['ldd', p], capture_output=True, text=True).stdout: no(name + ' needs a newer system than this one.')
+PY
+}
+
+build() { # into $1, the programs after it
+  local out=$1 b f; shift
+  step "Installing build tools"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q git cmake g++ make libssl-dev zlib1g-dev
-  say "Downloading DVM from GitHub"
+  step "Downloading DVM's source"
   install -d -m 755 "$WORK"
   [ -d "$WORK/dvmhost/.git" ] || { rm -rf "$WORK/dvmhost"; git clone -q "$DVM_REPO" "$WORK/dvmhost"; }
   git -C "$WORK/dvmhost" cat-file -e "$DVM_COMMIT^{commit}" 2>/dev/null || git -C "$WORK/dvmhost" fetch -q origin
   git -C "$WORK/dvmhost" checkout -qf "$DVM_COMMIT"
   # DVM bugs that stop a rekey. AGENTS.md explains each one.
-  local f
   for f in "$HERE"/fixes/*.patch; do
     git -C "$WORK/dvmhost" apply "$f" || { echo "Could not apply $(basename "$f")"; exit 1; }
     echo "Applied $(basename "$f" .patch)"
   done
   echo "Release $(git -C "$WORK/dvmhost" log -1 --format='%h, %cs')"
-  say "Building. This is the slow part."
+  step "Building. This is the slow part"
   # Keep one job per GB of memory so a small Pi does not run out.
   local mem jobs; mem=$(awk '/MemAvailable/{print int($2/1000000)}' /proc/meminfo); jobs=$(nproc)
   if [ "$mem" -lt "$jobs" ]; then jobs=$((mem > 0 ? mem : 1)); fi
   cmake -S "$WORK/dvmhost" -B "$WORK/build" -DENABLE_TUI_SUPPORT=0 -DCMAKE_BUILD_TYPE=Release > /dev/null
-  cmake --build "$WORK/build" --target "${want[@]}" -j "$jobs" 2>&1 | grep --line-buffered -E '^\[ *[0-9]+%\]|[Ee]rror|\*\*\*'
-  for b in "${want[@]}"; do install -m 755 "$WORK/build/$b" "$BIN/$b.new"; mv -f "$BIN/$b.new" "$BIN/$b"; done
-  echo "$DVM_COMMIT-$FIXES" > "$BIN/commit"
-  say "Installed ${want[*]}"
-  if grep -qx '+restart' /etc/dvm/wanted; then
-    for b in "${want[@]}"; do
-      if systemctl is-active -q "$b"; then echo "Restarting $b"; systemctl restart "$b"; fi
-    done
+  cmake --build "$WORK/build" --target "$@" -j "$jobs" 2>&1 | grep --line-buffered -E '^\[ *[0-9]+%\]|[Ee]rror|\*\*\*'
+  for b in "$@"; do cp "$WORK/build/$b" "$out/$b"; done
+}
+
+install_job() {
+  local want=() changed=() b tmp
+  for b in $ALL; do if grep -qx "$b" /etc/dvm/wanted; then want+=("$b"); fi; done
+  [ ${#want[@]} -gt 0 ] || { echo "Nothing was picked."; exit 1; }
+  # A program added later must match the ones already here, so they all move together.
+  if [ "$(cat "$BIN/commit" 2>/dev/null)" != "$DVM_COMMIT-$FIXES" ]; then
+    for b in $ALL; do if [ -x "$BIN/$b" ] && [[ " ${want[*]} " != *" $b "* ]]; then want+=("$b"); fi; done
   fi
+  echo "Installing: ${want[*]}"
+  tmp=$(mktemp -d); STEPS=3
+  if grep -qx '+build' /etc/dvm/wanted; then
+    STEPS=5; build "$tmp" "${want[@]}"
+  else
+    step "Getting the ready-made programs"
+    if ! download "$tmp"; then
+      echo "Building them on this machine instead."
+      STEPS=6; build "$tmp" "${want[@]}"
+    fi
+  fi
+  step "Installing"
+  for b in "${want[@]}"; do
+    if cmp -s "$tmp/$b" "$BIN/$b"; then echo "$b has not changed"; continue; fi
+    install -m 755 "$tmp/$b" "$BIN/$b.new"; mv -f "$BIN/$b.new" "$BIN/$b"; changed+=("$b"); echo "Installed $b"
+  done
+  rm -rf "$tmp"
+  echo "$DVM_COMMIT-$FIXES" > "$BIN/commit"
+  step "Restarting what changed"
+  for b in "${changed[@]}"; do
+    if systemctl is-active -q "$b"; then echo "Restarting $b"; systemctl restart "$b"; fi
+  done
+  echo "Done"
 }
 
 firmware_job() {
@@ -87,19 +138,29 @@ check_job() {
   new=$(as_owner git -C "$SRC" rev-parse '@{u}')
   dvm=$(git ls-remote "$DVM_REPO" HEAD 2>/dev/null | cut -f1 || true)
   as_owner git -C "$SRC" log --format=%s "${have:-HEAD}..@{u}" -- . 2>/dev/null | head -20 > /var/log/dvm-job/changes || true
-  python3 - "$have" "$new" "$dvm" "$DVM_COMMIT" <<'PY'
+  # what the newer version says is new in it
+  as_owner git -C "$SRC" show '@{u}:./changes.json' > /var/log/dvm-job/next.json 2>/dev/null || echo '{}' > /var/log/dvm-job/next.json
+  python3 -I - "$have" "$new" "$dvm" "$DVM_COMMIT" "$HERE/changes.json" <<'PY'
 import json, sys, time
-have, new, dvm, ours = sys.argv[1:]
+have, new, dvm, ours, mine = sys.argv[1:]
+def load(p):
+    try: d = json.load(open(p))
+    except (OSError, ValueError): return {}
+    return d if isinstance(d, dict) else {}
+then, now = load('/var/log/dvm-job/next.json'), load(mine)
+def newer(k):
+    top = max([c.get('n', 0) for c in now.get(k, [])] or [0])
+    return [c for c in then.get(k, []) if c.get('n', 0) > top]
 ch = [l.strip()[:200] for l in open('/var/log/dvm-job/changes', errors='replace') if l.strip()]
-json.dump(dict(at=time.time(), new=new, update=bool(ch) or not have, changes=ch, upstream=bool(dvm and dvm != ours)), open('/var/log/dvm-job/updates.json', 'w'))
+json.dump(dict(at=time.time(), new=new, update=bool(ch) or not have, changes=ch, new=newer('manager'), programs=newer('programs'), upstream=bool(dvm and dvm != ours)), open('/var/log/dvm-job/updates.json', 'w'))
 print('%d change%s' % (len(ch), '' if len(ch) == 1 else 's') if ch else 'Up to date')
 PY
 }
 manager_job() {
-  say "Getting the newest DVM Manager"
+  STEPS=2; step "Getting the newest DVM Manager"
   source_folder; fetch
   as_owner git -C "$SRC" merge -q --ff-only '@{u}' || { echo "Files in $SRC were changed by hand, so it did not touch them. Undo those changes, then try again."; exit 1; }
-  say "Installing it"
+  step "Installing it. The page drops out for a few seconds"
   bash "$SRC/install.sh"
   rm -f /var/log/dvm-job/updates.json
 }

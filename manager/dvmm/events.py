@@ -33,10 +33,10 @@ OTAR = [
      'Sent {n} key(s), waiting on the radio', ''),
     (r'CHANGEOVER_CMD.*RSI = (?P<rid>\d+)', 'change', 'wait', 'Told the radio to switch to the new keys', ''),
     (r'CHANGEOVER_RSP.*llId = (?P<rid>\d+)', 'change', 'ok', 'Radio switched to the new keys', ''),
-    (r'Warm-Start acknowledgment timed out; beginning Rekey, RSI = (?P<rid>\d+)', 'warm', 'fail', 'Radio never answered the warm start',
+    (r'Warm-Start acknowledgment timed out; beginning Rekey, RSI = (?P<rid>\d+)', 'warm', 'fail', 'No answer to the warm start in 30 seconds',
      'The radio may not be hearing the hotspot. Check signal and tuning, and check the UKEK matches.'),
-    (r'rekey transaction timed out, RSI = (?P<rid>\d+)', 'ack', 'fail', 'Radio never confirmed the keys',
-     'Check signal and tuning first. If the radio is close, compare the UKEK check values.'),
+    (r'rekey transaction timed out, RSI = (?P<rid>\d+)', 'ack', 'fail', 'No confirmation from the radio in 30 seconds',
+     'Check signal and tuning, then try again. If the temporary key was accepted, the UKEK is right.'),
     (r'no common AES TEK available for MAC, RSI = (?P<rid>\d+)', 'send', 'fail', 'No AES-256 voice key to send',
      'Add at least one AES-256 voice key under Keys, and check the radio\'s allowed key list.'),
     (r'aborting rekey, no KEK.*RSI = (?P<rid>\d+)', 'ukek', 'fail', 'No key to protect the rekey with', 'Add a UKEK for this radio under Keys.'),
@@ -60,6 +60,15 @@ OTAR = [
 ]
 OTAR = [(re.compile(p), a, b, c, d) for p, a, b, c, d in OTAR]
 
+# what dvmhost says about lost blocks. These come from the radio side, so they only join a rekey already under way.
+LOST = [
+    (r'OSP, resending (?:all (?P<all>\d+) blocks|blocks (?P<some>[\d ]+) of (?P<of>\d+)), llId = (?P<rid>\d+), attempt = (?P<n>\d+)', 'resend', 'wait'),
+    (r'OSP ACK RETRY, llId = (?P<rid>\d+), exceeded retries', 'resend', 'fail'),
+    (r'asking for blocks (?P<some>[\d ]+) of (?P<of>\d+) again, llId = (?P<rid>\d+)', 'ask', 'wait'),
+    (r'got blocks (?P<some>[\d ]+|\(none\)) again, llId = (?P<rid>\d+)', 'ask', 'ok'),
+]
+LOST = [(re.compile(p), a, b) for p, a, b in LOST]
+
 HEX = re.compile(r'^\s*[0-9A-Fa-f]{4}:\s+(?:[0-9A-Fa-f]{2}\s+)+')
 UNKNOWN = re.compile(r'\bunknown\b|\bunhandled\b', re.I)
 BORING = re.compile(r'CPU type|location unknown|encode', re.I)
@@ -69,6 +78,9 @@ VOICE_RF = re.compile(r'P25 Voice Call, srcId = (\d+), dstId = (\d+)')
 HDU = re.compile(r'HDU \(Header Data Unit\), dstId = (\d+), algo = \$(\w+), kid = \$(\w+)')
 BER = re.compile(r'TDU \(.*?\), total frames: (\d+).*BER: ([\d.]+)%')
 DATACALL = re.compile(r'PDU \(Packet Data Unit\), (CONV_DATA_REG|KMM|ISP|ARP)')
+
+
+WEAK = 'The radio and the board hear each other, but not cleanly. Move the radio to 10 to 20 feet with both antennas on, then try again. If it keeps happening, calibrate the board.'
 
 
 class Session:
@@ -219,12 +231,39 @@ class Events:
                 sid, title = 'tempkey', 'Temporary key accepted' if state == 'ok' else 'Radio rejected it: {why}'
                 fix = fix and 'The UKEK in the radio is not the one under Keys. Show the load sheet and load it again.'
             s.step(sid, state, title.format(**fmt), fix.format(**fmt), at)
+            if 'timed out' in text and any(x['id'] in ('resend', 'ask') for x in s.steps):
+                # it did answer. Say what really happened.
+                s.steps[-1].update(title='Ran out of time while blocks were being lost', fix=WEAK)
+                title = s.steps[-1]['title']
             self.emit('rekey', at, dict(at=at, radio=rid, step=sid, state=state, text=title.format(**fmt)))
             s.raw.append(text)
             self.radios.setdefault(rid, {}).update(last=at, what='rekey')
             return
 
+    def _lost(self, at, text):
+        for rx, sid, state in LOST:
+            m = rx.search(text)
+            if not m:
+                continue
+            rid, g = int(m.group('rid')), m.groupdict()
+            s = next((x for x in reversed(self.sessions) if x.rid == rid and at - x.updated < 60), None)
+            if not s or any(x['id'] == 'key' for x in s.steps):
+                return
+            some = (g.get('some') or '').split()
+            if sid == 'resend' and state == 'wait':
+                title = ('Radio missed %d of %s blocks. Sent just those again' % (len(some), g['of']) if some else 'Radio missed blocks. Sent all %s again' % g['all']) + ', try ' + g['n']
+            elif sid == 'resend':
+                title = 'Radio still missed blocks after the last try'
+            else:
+                title = 'Got the missing blocks' if state == 'ok' else 'Radio answered, but %d of %s blocks were damaged. Asked for them again' % (len(some), g['of'])
+            s.step(sid, state, title, WEAK if state == 'fail' else '', at)
+            s.raw.append('dvmhost: ' + text)
+            self.emit('rekey', at, dict(at=at, radio=rid, step=sid, state=state, text=title))
+            return
+
     def _host(self, at, lvl, tag, text):
+        if 'PDU (Packet Data Unit)' in text:
+            self._lost(at, text)
         if lvl in 'EF':
             self.last['host_error'] = (at, text)
         if 'Modem Ready' in text:

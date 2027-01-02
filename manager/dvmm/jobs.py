@@ -5,7 +5,8 @@ JOBS = ('install', 'uart', 'reboot', 'firmware', 'check', 'manager')
 PROGRAMS = {'fne': 'dvmfne', 'host': 'dvmhost', 'bridge': 'dvmbridge', 'patch': 'dvmpatch'}
 LOGS = '/var/log/dvm-job'
 COMMIT = 'a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c'      # keep the same as dvm-job
-BUILD = COMMIT + '-4'      # the release plus our fixes/, same number as FIXES in dvm-job
+FIXES = 5
+BUILD = COMMIT + '-%d' % FIXES      # the release plus our fixes/. FIXES is the same number as in dvm-job
 RELEASE = '2026-11-28'
 
 
@@ -17,12 +18,12 @@ class Jobs:
     def installed(self):
         return [w for w, b in PROGRAMS.items() if os.access(os.path.join(self.bindir, b), os.X_OK)]
 
-    def start(self, job, want=(), restart=False):
+    def start(self, job, want=(), restart=False, build=False):
         if job not in JOBS:
             raise ValueError('Unknown job.')
         if job == 'install':
             with open(os.path.join(self.confdir, 'wanted'), 'w') as f:
-                f.write(''.join(PROGRAMS[w] + '\n' for w in want) + ('+restart\n' if restart else ''))
+                f.write(''.join(PROGRAMS[w] + '\n' for w in want) + ('+restart\n' if restart else '') + ('+build\n' if build else ''))
         if job == 'firmware':
             with open(os.path.join(self.confdir, 'wanted-firmware'), 'w') as f:
                 f.write(' '.join(want) + '\n')
@@ -57,11 +58,41 @@ class Jobs:
                 lines = open(os.path.join(LOGS, job + '.log'), errors='replace').read().split('\n')
             except OSError:
                 lines = []
+        at = 0
+        if self.mode != 'process':
+            try:
+                at = os.path.getmtime(os.path.join(LOGS, job + '.log'))
+            except OSError:
+                pass
         lines = [l for l in lines if l.strip()]
         end = lines[-1] if lines and lines[-1].startswith('JOB ') else ''
         pct = next((int(l[1:5].strip('% ]')) for l in reversed(lines) if l[:1] == '[' and '%]' in l[:7]), None)
-        return dict(running=running, ok=end == 'JOB OK' and not running, failed=bool(lines) and not running and end != 'JOB OK', percent=pct,
+        # "==> [2/4] Building" is a step, and anything else with ==> is a heading
+        step = next((m for m in (re.match(r'==> \[(\d+)/(\d+)\] (.*)', l) for l in reversed(lines)) if m), None)
+        head = [i for i, l in enumerate(lines) if l.startswith('==> ')]
+        if pct is not None and head and not any(l[:1] == '[' and '%]' in l[:7] for l in lines[head[-1]:]):
+            pct = None      # that build step is over
+        return dict(at=at, step=int(step[1]) if step else None, steps=int(step[2]) if step else None, title=step[3] if step else '', ran=bool(lines), running=running, ok=end == 'JOB OK' and not running, failed=bool(lines) and not running and end != 'JOB OK', percent=pct,
                     log=[l for l in lines if not l.startswith('JOB ')][-200:])
+
+
+def changes():
+    """changes.json: what each version brought, newest first."""
+    return _json(os.path.join(HERE, 'changes.json'))
+
+
+def ready_made():
+    """The programs GitHub built, if there are some for this release and this kind of machine."""
+    p = _json(os.path.join(HERE, 'programs.json'))
+    return (p.get('files') or {}).get({'aarch64': 'arm64', 'x86_64': 'amd64'}.get(os.uname().machine)) if p.get('build') == BUILD else None
+
+
+def pending(have, installed):
+    """(what changed since this build, the programs it touches)"""
+    commit, _, n = have.partition('-')
+    n = int(n) if n.isdigit() else 0
+    new = [c for c in changes().get('programs', []) if commit != COMMIT or c['n'] > n]
+    return new, [w for w in installed if commit != COMMIT or any(w in c['in'] for c in new)]
 
 
 def machine():

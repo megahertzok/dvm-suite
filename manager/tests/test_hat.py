@@ -152,8 +152,29 @@ try:
                     return dict(p.split('=') for p in x.split() if '=' in p)
     time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(air('hello', 48207, 0x293, 1)))
     w = until(lambda: heard('warm clear'), 15); ok('the KMF sends a temporary key the UKEK opens', w and w['kek'] == str(k['kid']) and len(w['key']) == 64, w)
-    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 2, w['key'], w['kid'], 0x20, w['mn'], w['kid'], 0)))
-    v = until(lambda: heard('rekey encrypted', w['key']), 15); ok('then the voice key, wrapped with the UKEK', v and v['kid'] == '1001' and v['kek'] == str(k['kid']) and v['key'] == '5A' * 32, v or [air('open', f.hex(), ukek, w['key']) for f in hat.sent if len(f) > 27])
+    # a weak signal: the radio's answer arrives damaged, so DVM asks for just those blocks
+    info = lambda f: dict(p.split('=') for p in air('blocks', f.hex()).split())
+    frames = lambda fmt, sap=None: [f for f in list(hat.sent) if len(f) > 27 and len(set(f)) > 1 and info(f).get('fmt') == fmt and sap in (None, info(f).get('sap'))]
+    answer = air('ack', 48207, 0x293, 2, w['key'], w['kid'], 0x20, w['mn'], w['kid'], 0)
+    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('spoil', answer, '0,1')))
+    until(lambda: frames('03'), 10); asked = [air('flags', f.hex()) for f in frames('03')]
+    ok('a damaged answer: DVM lists the blocks it is missing, the standard way', asked == ['class=2 type=0 n=2 missing=0,1'], asked)
+    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('part', answer, '0,1')))
+    # and the voice key reaches the radio with holes in it, more than once
+    until(lambda: frames('16', '01'), 15); whole = frames('16', '01'); ok('and those blocks complete the answer', len(whole) == 1 and info(whole[0])['count'] == '7', hat.sent)
+    n = info(whole[0])['n']; held = air('spoil', whole[0].hex(), '2,5,6')
+    def again(miss):
+        time.sleep(1.5); hat.sent.clear(); hat.hear(bytes.fromhex(air('sack', 48207, 0x293, n, 7, miss))); until(lambda: frames('16', '01'), 10); time.sleep(.5)
+        return [(info(f)['full'], info(f)['good'], f) for f in frames('16', '01')]
+    g = again('2,5,6'); ok('the radio missed 3 blocks: only those are sent again', [x[:2] for x in g] == [('0', '2,5,6')], g)
+    held = air('merge', held, air('spoil', g[0][2].hex(), '1')); g = again('5'); ok('still one missing: only that one', [x[:2] for x in g] == [('0', '5')], g)
+    held = air('merge', held, g[0][2].hex()); ok('the radio has a whole packet', air('open', held, ukek, w['key']).startswith('rekey encrypted'), air('blocks', held))
+    g = again('5'); ok('the same one again', [x[:2] for x in g] == [('0', '5')], g)
+    g = again('5'); ok('a radio that does not keep blocks gets the whole packet', [x[:2] for x in g] == [('1', '0,1,2,3,4,5,6')], g)
+    time.sleep(1.5); hat.sent.clear(); hat.hear(bytes.fromhex(air('sack', 48207, 0x293, n, 7, '5'))); until(lambda: frames('03'), 10)
+    ok('then it gives up, and says so', until(lambda: seen('exceeded retries'), 5) and not frames('16', '01'))
+    hat.sent.append(whole[0])
+    v = until(lambda: heard('rekey encrypted', w['key']), 15); ok('the voice key is wrapped with the UKEK', v and v['kid'] == '1001' and v['kek'] == str(k['kid']) and v['key'] == '5A' * 32, v or [air('open', f.hex(), ukek, w['key']) for f in hat.sent if len(f) > 27])
     time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 3, w['key'], w['kid'], 0x1E, v['mn'], 1001, 0)))
     ok('an answer under the temporary key finishes it', until(lambda: seen('CHANGEOVER_CMD'), 15), seen('KMM')[-3:])
     shown = lambda: [s for r in api('rekeys')['rekeys'] for s in r['steps'] if '1001 dec (03E9 hex)' in s['title'] and s['state'] == 'ok']
