@@ -34,13 +34,14 @@ Use one machine for all of it. Choose a radio board and leave **Run the FNE and 
 
 | Word | Meaning |
 |---|---|
-| **NAC** | A three-digit hex code on every P25 transmission. The radio and the site must match. |
+| **NAC** | A code on every P25 transmission. The radio and the site must match. The usual default is 659 dec (293 hex). |
 | **Talkgroup** | A group of radios that hear each other. |
 | **Radio ID** | The number that identifies one radio. |
 | **TEK**, or voice key | The key that scrambles voice. |
 | **UKEK** | A key that belongs to one radio. It protects new voice keys on their way there. |
-| **Key ID** | A label for a key, in hex. It is not secret. |
-| **CKR** or **SLN** | The slot a key sits in. |
+| **Key ID** | A label for a key, such as 1001 dec (3E9 hex). It is not secret. |
+| **CKR** or **SLN** | The slot a key sits in, such as 1001 dec (3E9 hex). |
+| **DEC** and **HEX** | Two ways to write the same number. DVM Manager always shows both, and every ID box comes as a pair. Type in either one. |
 | **RSI** | The ID used for rekeying. For a radio, it must equal the radio ID. |
 | **OTAR** | Over-the-air rekeying. |
 | **Check value** | A short fingerprint. If two check values match, the keys match. |

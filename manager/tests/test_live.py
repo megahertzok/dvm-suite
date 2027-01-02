@@ -138,6 +138,23 @@ try:
     exp = api('keys/export', password=PW, filePassword='export-pass')['file']
     ok('import with wrong password refused', 'Wrong password' in api('keys/import', password=PW, file=exp, filePassword='nope1234')['error'])
     ok('export then import', api('keys/import', password=PW, file=exp, filePassword='export-pass') == {'count': 3})
+    sys.path.insert(0, HERE) if 'HERE' in globals() else sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from dvmm import ekc
+    def tail(n):
+        real, out = os.urandom, []
+        ekc.os.urandom = lambda k: b'>' * k if k < 16 else real(k)
+        try:
+            r = ekc.empty(); ekc.add(r, 'TEK', 'N' * n, 1, 1, '11' * 32); d = ekc.dumps(r, 'pw')
+        finally:
+            ekc.os.urandom = real
+        return d
+    import base64, gzip, hashlib, re as _re
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    def plain(d):
+        x = gzip.decompress(d[4:]); g = lambda t: _re.search(t, x).group(1)
+        key = hashlib.pbkdf2_hmac('sha512', b'pw', base64.b64decode(g(rb'<Salt>(.*?)</Salt>')), int(g(rb'<IterationCount>(\d+)')), 32); b = base64.b64decode(g(rb'<CipherValue>(.*?)<'))
+        c = Cipher(algorithms.AES(key), modes.CBC(b[:16])).decryptor(); return c.update(b[16:]) + c.finalize()
+    ok('the FNE can read the key file whatever the filler', all(p[:p.rindex(b'>') + 1].endswith(b'</InnerContainer>') for p in (plain(tail(n)) for n in range(16))))
     ok('retire a lost radio', api('radios/retire', rid=48208) == {} and not {x['rid']: x for x in api('radios')['radios']}[48208]['enabled'])
     ok('its UKEK is gone', [x['rsi'] for x in api('keys')['keys'] if x['kind'] == 'UKEK'] == [48207])
     bk = api('backup', password=PW)['file']

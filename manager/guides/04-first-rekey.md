@@ -6,7 +6,7 @@ Use a radio you can afford to mess up. A rekey changes the keys inside it. Save 
 
 ## 1. Make the keys
 
-1. Open **Keys** and press **Add a key**. Use a throwaway: name it Bench test, key ID `0200`, CKR `200`. Leave the key blank to get a random one.
+1. Open **Keys** and press **Add a key**. Use a throwaway: name it Bench test, key ID `512` DEC (`200` HEX), CKR `200` DEC (`C8` HEX). Leave the key blank to get a random one.
 2. Open **Radios** and press **Add a radio**. Enter its radio ID and a name.
 3. Keep the load sheet open. It has everything you type in the next step.
 
@@ -14,12 +14,12 @@ Do not add your real voice keys yet. The KMF sends a radio every AES-256 key it 
 
 ## 2. Load the UKEK
 
-In KFDtool, use the **P25 KFD** menu.
+In KFDtool, use the **P25 KFD** menu. Check whether each box there wants decimal or hex. The load sheet shows both.
 
-1. **Keyload**: CKR `61440`, key type **KEK**, the key ID from the load sheet, **AES-256**. Paste the key and press **Load**.
+1. **Keyload**: CKR `61440` DEC (`F000` HEX), key type **KEK**, the key ID from the load sheet, **AES-256**. Paste the key and press **Load**.
 2. **RSI Configuration**: set the radio's RSI to its radio ID. DVM ignores the radio if they differ.
 3. **KMF Configuration**: set the KMF RSI to the KMF ID on the load sheet.
-4. **View Key Info**: check that CKR 61440 is there, and CKR 200 is not.
+4. **View Key Info**: check that CKR 61440 dec (F000 hex) is there, and CKR 200 dec (C8 hex) is not.
 5. Turn the radio off and on.
 
 ## 3. Program the radio
@@ -32,7 +32,7 @@ These are APX CPS names. A question mark means it is a best guess, so write down
 | ASTRO OTAR Profile | Individual ASTRO OTAR Radio ID: the radio ID. Both security levels: Basic (?). |
 | Data Profiles | Conventional. Packet Data Mode: FNE (?). ARS: Disabled. |
 | Conventional System | The radio ID, and that data profile. |
-| Conventional Personality | Strapped secure, that OTAR profile, and the key slot with CKR 200. |
+| Conventional Personality | Strapped secure, that OTAR profile, and the key slot with CKR 200 dec (C8 hex). |
 | Menu or a button | Rekey Request. |
 
 ## 4. Ask for the rekey
@@ -42,7 +42,7 @@ These are APX CPS names. A question mark means it is a best guess, so write down
 3. On an APX portable, find **Reky** in the menu, press the button under it, then PTT.
 4. Hold still for up to a minute.
 
-You should see, in order: the radio asked, it answered the warm start, the temporary key was accepted, it answered the rekey, key 0200 was accepted, and it switched.
+You should see, in order: the radio asked, it answered the warm start, the temporary key was accepted, it answered the rekey, key 512 dec (0200 hex) was accepted, and it switched.
 
 **It worked if** the encrypted channel talks now.
 
@@ -54,7 +54,9 @@ You should see, in order: the radio asked, it answered the warm start, the tempo
 | Data in the log, but no request | The radio is using IP | Turn on rekeying over IP. See the next guide. |
 | Calling a different KMF ID | An RSI does not match | Redo both RSIs in step 2 |
 | Never answered the warm start | The radio cannot hear the board | Retune, and try the parrot |
-| Failed to decrypt | The UKEK does not match | Show the load sheet and load it again |
+| The temporary key is rejected | The UKEK does not match | Show the load sheet and load it again |
+| The temporary key is accepted, then the voice key fails to decrypt | The DVM build is old | **Updates**, then build it |
+| The radio says denied, and the KMF has no UKEK | No UKEK for that radio ID | **Radios**, **Manage**, **New UKEK**, then load it |
 | Never confirmed the keys | Weak signal partway | Get errors under 1% and retry |
 
 Still stuck? Turn on **Detailed KMF log** under **Network**, try once more, and read the log.

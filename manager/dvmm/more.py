@@ -2,7 +2,7 @@
 bridge and patch, direct commands, calibration, feeds and access tokens."""
 import hashlib, os, re, secrets, subprocess, time
 from . import cal, control, jobs, yamlform
-from .base import HERE, UserError, _int, _text
+from .base import HERE, UserError, _int, _text, both
 
 COLS = 12      # peer_list.dat: id, password, replica, alias, keys, inhibit, priority, jitter, frames, wait, phone, unit to unit
 UP = ('name', 'enable', 'masterAddress', 'masterPort', 'password', 'peerId', 'encrypted', 'presharedKey', 'latitude', 'longitude', 'location', 'nakFallOver',
@@ -117,7 +117,7 @@ class More:
         chan = ''
         if 'host' in need:
             c = self.channel()
-            chan = 'Channel: %s, transmit %s MHz, receive %s MHz, NAC %s, port %s' % ('V.24 station' if c['board'] == 'v24' else c['mode'], c['tx'], c['rx'], c['nac'], c['port'])
+            chan = 'Channel: %s, transmit %s MHz, receive %s MHz, NAC %s, port %s' % ('V.24 station' if c['board'] == 'v24' else c['mode'], c['tx'], c['rx'], both(int(str(c['nac']), 16), 3), c['port'])
             if sysi['pi'] and 'ttyAMA' in str(c['port']):
                 add(sysi['uart'] and not sysi['reboot'], 'Pi serial port is free for the board', 'install', 'Free it on the System page, then reboot.')
         if need:

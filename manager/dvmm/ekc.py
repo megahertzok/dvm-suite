@@ -67,7 +67,9 @@ def dumps(root, password):
     key = hashlib.pbkdf2_hmac('sha512', password.encode(), salt, ITER, 32)
     pad = 16 - len(inner) % 16
     e = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
-    data = iv + e.update(inner + os.urandom(pad - 1) + bytes([pad])) + e.finalize()
+    # DVM looks for the last '>' in the file to find the end of the key list, so the filler must never hold one
+    filler = os.urandom(pad - 1).replace(b'>', b'\0')
+    data = iv + e.update(inner + filler + bytes([pad])) + e.finalize()
     xml = ('<?xml version="1.0" encoding="utf-8"?><OuterContainer version="1.0"><KeyDerivation>'
            '<DerivationAlgorithm>PBKDF2</DerivationAlgorithm><HashAlgorithm>SHA512</HashAlgorithm>'
            '<Salt>%s</Salt><IterationCount>%d</IterationCount><KeyLength>32</KeyLength></KeyDerivation>'

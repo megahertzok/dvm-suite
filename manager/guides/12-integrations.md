@@ -34,10 +34,10 @@ Everything the page does goes through a JSON API at `/api/`. Another program use
 curl -k -H "Authorization: Bearer YOUR_TOKEN" https://MACHINE:8443/api/overview
 ```
 
-3. Send a radio check, with a token that may send commands:
+3. Reload the radio list, with a token that may send commands:
 
 ```
-curl -k -H "Authorization: Bearer YOUR_TOKEN" -d '{"id":"p25-check","values":{"dstId":1234}}' https://MACHINE:8443/api/control/run
+curl -k -H "Authorization: Bearer YOUR_TOKEN" -d '{"id":"fne-rl-rid","values":{}}' https://MACHINE:8443/api/control/run
 ```
 
 | Path | Gives you |

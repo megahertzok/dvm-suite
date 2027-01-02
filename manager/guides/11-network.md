@@ -30,8 +30,8 @@ You can give a machine its own password there. You can also let it fetch voice k
 
 ## Direct commands
 
-**Controls** has every command DVM's own tools offer. Radio check, page, inhibit, moving a radio to a talkgroup, reports, counters and more. Red ones ask you first.
+**Controls** has every command DVM's own tools offer: reports, counters, reloads, site control and more. Red ones ask you first.
 
-After a radio check, look at **Radio command results** to see if it answered.
+**Radio check, page and inhibit do nothing on a conventional channel.** DVM accepts them, then drops them before they reach the air. Do not count on inhibit to stop a lost radio. Use **Radios**, **Manage**, **Lost or stolen**, then give the other radios new voice keys.
 
 The trunking ones are at the bottom. A conventional system does not need them.

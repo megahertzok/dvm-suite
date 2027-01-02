@@ -4,8 +4,11 @@ rekey attempts, radio activity, signal quality and recent faults.
 Every pattern here is written against the log calls in dvmhost a5ccc51.
 """
 import collections, datetime, glob, os, re, threading, time
+from .base import both
 
 HEAD = re.compile(r'^([DIWEF]): (\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d\.\d+)\s+(?:\((\w+)\))?\s*(.*)$')
+# DVM can lose the time from every later line (a race while it copies a site's log), so these must still count
+BARE = re.compile(r'^([DMIWEF]): \((\w+)\)\s?(.*)$')
 KMM = 'KMM (Key Management Message)'
 
 # (pattern, step id, state, title, what to do). First match wins.
@@ -25,7 +28,7 @@ OTAR = [
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$1E', 'ack', 'ok', 'Radio answered the rekey', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), algId = \$\w+, kId = \$(?P<kid>\w+), status = \$00', 'key', 'ok', 'Key {kid} accepted', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), algId = \$\w+, kId = \$(?P<kid>\w+), status = \$\w+ \((?P<why>.*?)\)\s*$', 'key', 'fail', 'Key {kid} rejected: {why}',
-     'If it says failed to decrypt, the UKEK in the radio is not the one under Keys. Show the load sheet and load it again.'),
+     'If it says failed to decrypt, the UKEK is right but the DVM build is old. Open Updates and build it.'),
     (r'REKEY_CMD \(Rekey Command\), llId = \d+, kId = \$(?P<kid>\w+), RSI = (?P<rid>\d+), batch = (?P<why>\d+/\d+), keyCount = (?P<n>\d+)', 'send', 'wait',
      'Sent {n} key(s), waiting on the radio', ''),
     (r'CHANGEOVER_CMD.*RSI = (?P<rid>\d+)', 'change', 'wait', 'Told the radio to switch to the new keys', ''),
@@ -103,6 +106,7 @@ class Events:
     def __init__(self):
         self.lock = threading.RLock()
         self.lines = {w: collections.deque(maxlen=4000) for w in ('fne', 'host', 'bridge', 'patch')}
+        self.at = {}
         self.seq = 0
         self.sessions, self.calls = collections.deque(maxlen=60), collections.deque(maxlen=100)
         self.radios, self.quality = {}, collections.deque(maxlen=60)
@@ -135,15 +139,22 @@ class Events:
         # DVM writes local time
         return datetime.datetime.strptime(d + ' ' + t[:12], '%Y-%m-%d %H:%M:%S.%f').timestamp()
 
-    def feed(self, src, line):
-        m = HEAD.match(line)
+    def feed(self, src, line, live=True):
+        m, bare = HEAD.match(line), None
+        if not m:
+            bare = BARE.match(line)
         with self.lock:
             self.seq += 1
-            if not m:
+            if not m and not bare:
                 self.lines[src].append(dict(n=self.seq, lvl='', at=None, tag='', text=line))
                 return
-            lvl, d, t, tag, text = m.groups()
-            at = self.stamp(d, t)
+            if m:
+                lvl, d, t, tag, text = m.groups()
+                at = self.stamp(d, t)
+                self.at[src] = at
+            else:
+                lvl, tag, text = bare.groups()
+                at = time.time() if live else self.at.get(src) or time.time()
             self.lines[src].append(dict(n=self.seq, lvl=lvl, at=at, tag=tag or '', text=text))
             self.emit('line', at, dict(src=src, lvl=lvl, at=at, tag=tag or '', text=text))
             self._unidentified(src, at, tag or '', text)
@@ -194,6 +205,8 @@ class Events:
                 self.radios.setdefault(rid, {}).update(last=at, what='data', registered=at)
                 return
             fmt = {k: v or '' for k, v in g.items()}
+            if re.fullmatch(r'[0-9A-Fa-f]{1,4}', fmt.get('kid', '')):
+                fmt['kid'] = both(int(fmt['kid'], 16), 4)     # the log has it in hex
             plain = re.match(r'^[A-Z_]+ \((.+?)\)?$', fmt.get('why', ''))
             if plain:
                 fmt['why'] = plain.group(1).lower()
@@ -204,6 +217,7 @@ class Events:
             if sid == 'key' and not any(x['id'] == 'ack' for x in s.steps):
                 # the warm start answer carries a status for its throwaway key
                 sid, title = 'tempkey', 'Temporary key accepted' if state == 'ok' else 'Radio rejected it: {why}'
+                fix = fix and 'The UKEK in the radio is not the one under Keys. Show the load sheet and load it again.'
             s.step(sid, state, title.format(**fmt), fix.format(**fmt), at)
             self.emit('rekey', at, dict(at=at, radio=rid, step=sid, state=state, text=title.format(**fmt)))
             s.raw.append(text)
@@ -260,6 +274,7 @@ class Tailer(threading.Thread):
         super().__init__(daemon=True)
         self.events, self.src, self.pattern = events, src, pattern
         self.path, self.pos, self.buf = None, 0, b''
+        self.live = False       # the first read is old lines
 
     def poll(self):
         files = [f for f in glob.glob(self.pattern) if 'activity' not in f]
@@ -286,7 +301,8 @@ class Tailer(threading.Thread):
         *lines, self.buf = (self.buf + data).split(b'\n')
         for ln in lines:
             if ln.strip():
-                self.events.feed(self.src, ln.decode('utf-8', 'replace').rstrip())
+                self.events.feed(self.src, ln.decode('utf-8', 'replace').rstrip(), self.live)
+        self.live = True
 
     def run(self):
         while True:

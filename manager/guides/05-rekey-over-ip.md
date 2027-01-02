@@ -42,4 +42,4 @@ The KMF listens on UDP 64414. Do not forward that port from the internet. Radios
 
 ## Good to know
 
-DVM's 2026-11-28 release has three bugs that break this. One stops the FNE when a radio sends it IP data. One keeps a simplex board from sending any data. In the third, the FNE never acknowledges the radio's registration. DVM Manager fixes all three when it builds DVM. A build you bring with `--binaries` needs the same fixes, from `manager/fixes`.
+DVM's 2026-11-28 release has four bugs that break rekeying. One stops the FNE when a radio sends it IP data. One keeps a simplex board from sending any data. In the third, the FNE never acknowledges the radio's registration. In the fourth, a first rekey sends voice keys wrapped with the wrong key, and the radio answers "failed to decrypt". DVM Manager fixes all four when it builds DVM. A build you bring with `--binaries` needs the same fixes, from `manager/fixes`.

@@ -43,3 +43,12 @@ if __name__ == '__main__':
     s = go(good(7) + [(a + 9, b, c) for a, b, c in good(7)], 20); assert [x['result'] for x in s] == ['ok', 'ok'], s
     s = go(good(7)[:2] + [(8, 'W', 'P25, KMM (Key Management Message), Warm-Start acknowledgment timed out; beginning Rekey, RSI = 7')], 20); assert s[0]['result'] == 'fail', s
     print('tracker ok')
+
+# DVM can stop writing the time. A rekey must still be followed.
+e = Events()
+for x in ('HELLO (Hello), llId = 48207, flag = $01 (rekey requested with UKEK), auth = 0, MN = 0', 'REKEY_ACK (Rekey Acknowledge), llId = 48207, ackMessageId = $1E, numOfStatus = 1',
+          'REKEY_ACK (Rekey Acknowledge), llId = 48207, algId = $84, kId = $03E9, status = $06 (FAILED_TO_DECRYPT (Failed to Decrypt))'):
+    e.feed('fne', 'I: (P25) P25, KMM (Key Management Message), KMM, ' + x)
+t = [s['title'] for s in e.rekeys()[0]['steps']]
+assert len(t) == 3 and '1001 dec (03E9 hex)' in t[2] and 'failed to decrypt' in t[2], t
+print('lines without a time ok')

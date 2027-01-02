@@ -30,7 +30,7 @@ for cid, label, note, extra, flag in (
         ('dyn-regrp', 'Move to a talkgroup', '', ' tgId:tg', 'ask'), ('dyn-regrp-cancel', 'Cancel the move', '', '', ''),
         ('dyn-regrp-lock', 'Lock its selector', '', '', 'ask'), ('dyn-regrp-unlock', 'Unlock its selector', '', '', ''),
         ('group-aff-req', 'Ask what talkgroup it is on', '', '', ''), ('unit-reg', 'Tell it to register', '', '', '')):
-    C.append(('p25-' + cid, 'fne', 'P25 radio commands', label, note, P, '/p25/rid#command=' + cid, RID + extra + ' ' + PEER, flag))
+    C.append(('p25-' + cid, 'fne', 'P25 radio commands, for a trunked system', label, note, P, '/p25/rid#command=' + cid, RID + extra + ' ' + PEER, flag))
 for cid, label, flag in (('check', 'Radio check', ''), ('page', 'Page', ''), ('inhibit', 'Inhibit', 'ask'), ('uninhibit', 'Uninhibit', '')):
     C.append(('dmr-' + cid, 'fne', 'DMR radio commands', label, '', P, '/dmr/rid#command=' + cid, RID + ' slot:int:1,2 ' + PEER, flag))
 for cid, label, note, extra, flag in (
@@ -39,10 +39,10 @@ for cid, label, note, extra, flag in (
         ('dyn-regrp-lock', 'Lock its selector', '', '', 'ask'), ('dyn-regrp-unlock', 'Unlock its selector', '', '', ''),
         ('group-aff-req', 'Ask what talkgroup it is on', '', '', ''), ('unit-reg', 'Tell it to register', '', '', ''),
         ('emerg', 'Send an emergency alarm', 'Radios on the channel will alert.', ' srcId:rid', 'ask')):
-    C.append(('site-' + cid, 'host', 'P25, this site only', label, note, P, '/p25/rid#command=' + cid, RID + extra, flag))
+    C.append(('site-' + cid, 'host', 'P25 at this site, for a trunked system', label, note, P, '/p25/rid#command=' + cid, RID + extra, flag))
 C += [
-    ('site-mfid', 'host', 'P25, this site only', 'Set the manufacturer code', '', P, '/p25/rid#command=p25-setmfid', 'mfId:int', 'ask'),
-    ('site-rawtsbk', 'host', 'P25, this site only', 'Send a raw TSBK', '24 hex characters, straight to the air.', P, '/p25/raw-tsbk', 'tsbk:hex24', 'ask'),
+    ('site-mfid', 'host', 'P25 at this site, for a trunked system', 'Set the manufacturer code', '', P, '/p25/rid#command=p25-setmfid', 'mfId:int', 'ask'),
+    ('site-rawtsbk', 'host', 'P25 at this site, for a trunked system', 'Send a raw TSBK', '24 hex characters, straight to the air.', P, '/p25/raw-tsbk', 'tsbk:hex24', 'ask'),
 ]
 for cid, label, flag in (('check', 'Radio check', ''), ('page', 'Page', ''), ('inhibit', 'Inhibit', 'ask'), ('uninhibit', 'Uninhibit', '')):
     C.append(('sitedmr-' + cid, 'host', 'DMR, this site only', label, '', P, '/dmr/rid#command=' + cid, RID + ' slot:int:1,2', flag))
@@ -92,7 +92,7 @@ C += [
     ('adj-del', 'fne', 'Trunking', 'Remove from the neighbor map', '', P, '/adjmap/delete+/adjmap/commit', 'peerId:peer', 'trunk'),
 ]
 BY = {c[0]: c for c in C}
-NAMES = dict(dstId='Radio ID', srcId='From radio ID', rid='Radio ID', tgId='Talkgroup', peerId='Site ID', slot='Slot', message='Message number', mfId='Code (0 to 255)', tsbk='TSBK (hex)',
+NAMES = dict(dstId='Radio ID', srcId='From radio ID', rid='Radio ID', tgId='Talkgroup', peerId='Site ID', slot='Slot', message='Message number', mfId='Manufacturer code', tsbk='TSBK (hex)',
              mode='Mode', tag='Tag', reason='Reason number', address='IP address', port='Port', state='System', on='', neighbors='Neighbor site IDs', alias='Name')
 
 
@@ -100,7 +100,7 @@ def fields(c):
     out = []
     for f in c[7].split():
         n, t, *ch = f.split(':')
-        out.append(dict(name=n, type=t.rstrip('?'), optional=t.endswith('?'), choices=ch[0].split(',') if ch else [], label='Talkgroup' if n == 'dstId' and t == 'tg' else NAMES.get(n, n)))
+        out.append(dict(name=n, dual=t.rstrip('?') in ('rid', 'tg', 'peer') or n == 'mfId', type=t.rstrip('?'), optional=t.endswith('?'), choices=ch[0].split(',') if ch else [], label='Talkgroup' if n == 'dstId' and t == 'tg' else NAMES.get(n, n)))
     return out
 
 

@@ -140,6 +140,38 @@ try:
     ok('each sent once, and the radio\'s own request is not repeated', len(got) == 2, got)
     ok('the lead-in is the sync pattern', hat.sent[0] == b'\x77' * 25, hat.sent[0].hex())
 
+    # ---- a whole rekey by radio ID, with a radio that wants voice keys wrapped with its UKEK, as an APX does
+    api('keys/add', kind='TEK', name='Voice', kid=1001, sln=1001, key='5A' * 32)
+    k = [x for x in api('keys')['keys'] if x['kind'] == 'UKEK'][0]
+    ukek = api('keys/reveal', kind='UKEK', index=k['index'], password=PW)['key']
+    def heard(what, temp=''):
+        for f in list(hat.sent):
+            if len(f) > 27 and len(set(f)) > 1:
+                x = air('open', f.hex(), ukek, *([temp] if temp else []))
+                if x.startswith(what):
+                    return dict(p.split('=') for p in x.split() if '=' in p)
+    time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(air('hello', 48207, 0x293, 1)))
+    w = until(lambda: heard('warm clear'), 15); ok('the KMF sends a temporary key the UKEK opens', w and w['kek'] == str(k['kid']) and len(w['key']) == 64, w)
+    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 2, w['key'], w['kid'], 0x20, w['mn'], w['kid'], 0)))
+    v = until(lambda: heard('rekey encrypted', w['key']), 15); ok('then the voice key, wrapped with the UKEK', v and v['kid'] == '1001' and v['kek'] == str(k['kid']) and v['key'] == '5A' * 32, v or [air('open', f.hex(), ukek, w['key']) for f in hat.sent if len(f) > 27])
+    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 3, w['key'], w['kid'], 0x1E, v['mn'], 1001, 0)))
+    ok('an answer under the temporary key finishes it', until(lambda: seen('CHANGEOVER_CMD'), 15), seen('KMM')[-3:])
+    shown = lambda: [s for r in api('rekeys')['rekeys'] for s in r['steps'] if '1001 dec (03E9 hex)' in s['title'] and s['state'] == 'ok']
+    ok('the page shows the key accepted, in decimal and hex', until(shown, 10), api('rekeys'))
+
+    # ---- the rest of a rekey over IP, through the same board
+    packets = lambda: [x for x in (air('read', f.hex()) for f in list(hat.sent) if len(f) > 27 and len(set(f)) > 1) if x.startswith('fmt')]
+    if os.path.exists('/dev/net/tun') and os.geteuid() == 0:
+        r = api('network/kmf', enable=True, overIp=True, rsi=9999999, warmStart=True, changeover=True, debug=False); ok('rekey over IP on', r == {}, r)
+        time.sleep(8); until(link, 60); time.sleep(3); hat.sent.clear()
+        ip = [x for x in api('radios')['radios'] if x['rid'] == 48207][0]['ip']
+        hat.hear(bytes.fromhex(air('connect', 48207, 0x293, 0))); until(lambda: len(packets()) >= 2); got = packets()
+        ok('registers, and gets the address on its page', any('type=4 ip=' + ip in x for x in got), (ip, got))
+        time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('kmm', 48207, 0x293, 1, ip, 'register')))
+        ok('the KMF answers its registration', until(lambda: any('kmm=26' in x for x in packets()), 15), packets())
+        time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('kmm', 48207, 0x293, 2, ip, 'rekey')))
+        ok('the KMF starts the rekey, on the air', until(lambda: any('kmm=20' in x for x in packets()), 15), packets())
+
     # ---- calibration -------------------------------------------------------
     F, ERR = 450150000, 415            # this board hears 450.150 MHz at 450.150415
     ok('a frequency the board cannot do is refused', 'outside' in api('cal/start', freq=770.0).get('error', ''))

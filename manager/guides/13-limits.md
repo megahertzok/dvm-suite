@@ -3,8 +3,6 @@
 ## Not tested yet
 
 - A finished rekey on a real radio.
-- Flashing a real hat from the page. It was tested with the real flashing tool and a pretend chip.
-- Guided calibration with a real radio.
 - V.24 stations.
 
 ## Not built yet
@@ -19,6 +17,7 @@
 
 - The KMF cannot push a rekey. The radio has to ask.
 - The KMF only sends AES-256 keys.
+- Radio check, page and inhibit are never sent on a conventional channel.
 
 ## Getting help with DVM itself
 

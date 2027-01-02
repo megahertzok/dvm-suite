@@ -1,6 +1,7 @@
 """The diagnosis chain: each link between a radio and its keys, checked in order."""
 import glob, os, re, time
 from . import yamlform
+from .base import both
 
 
 def item(id, title, state, detail, fix='', go=''):
@@ -82,7 +83,7 @@ def host_chain(app, live):
     if not rf:
         nac = yamlform.get(text, 'system.config.nac')
         out.append(item('rf', 'Hearing a radio', 'wait', 'Nothing heard yet. Key up a radio.',
-                        'If it stays quiet: check frequency, NAC %s, and the tuning offset on the Channel page.' % nac, 'channel'))
+                        'If it stays quiet: check frequency, NAC %s, and the tuning offset on the Channel page.' % both(int(str(nac), 16), 3), 'channel'))
     elif q and q['ber'] > 5:
         out.append(item('rf', 'Hearing a radio', 'fail', 'Heard %s, but the error rate is %.1f%%.' % (ago(rf), q['ber']), 'Adjust the receive offset until it drops under 1%.', 'channel'))
     elif q and q['ber'] > 1.5:

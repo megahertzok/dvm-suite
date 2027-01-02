@@ -1,0 +1,59 @@
+diff --git a/src/fne/network/P25OTARService.cpp b/src/fne/network/P25OTARService.cpp
+index 5fffc51..e99eeca 100644
+--- a/src/fne/network/P25OTARService.cpp
++++ b/src/fne/network/P25OTARService.cpp
+@@ -1293,12 +1293,15 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+                                 status.kId()) != it->second.permittedFinalKIds.end();
+                     }
+ 
+-                    const bool authorized = statusesAccepted && auth.keyId != it->second.temporaryKId &&
+-                        std::find(it->second.permittedFinalKIds.begin(), it->second.permittedFinalKIds.end(), auth.keyId) != it->second.permittedFinalKIds.end();
++                    // the radio may still answer under the temporary TEK it was warm started with;
++                    // only this radio can hold that key, because it was sent wrapped with its UKEK
++                    const bool authorized = statusesAccepted && (
++                        (it->second.temporaryKId != 0U && auth.authenticated && auth.keyId == it->second.temporaryKId) ||
++                        std::find(it->second.permittedFinalKIds.begin(), it->second.permittedFinalKIds.end(), auth.keyId) != it->second.permittedFinalKIds.end());
+ 
+                     // check if the rekey acknowledgment is authorized
+                     if (!authorized) {
+-                        LogWarning(LOG_P25, P25_KMM_STR ", rekey acknowledgment did not use a delivered permanent TEK, RSI = %u", kmm->getSrcLLId());
++                        LogWarning(LOG_P25, P25_KMM_STR ", rekey was not completed by the radio or its acknowledgment used the wrong key, RSI = %u", kmm->getSrcLLId());
+                         eraseBytes(it->second.temporaryTEK.data(), it->second.temporaryTEK.size());
+                         m_warmStartTransactions.erase(it);
+                     } else {
+@@ -1670,9 +1673,12 @@ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRS
+     uint8_t kekAlgId = P25DEF::ALGO_UNENCRYPT;
+     uint16_t kekKId = 0U;
+ 
+-    // warm start makes its temporary TEK the KEK and MAC/outer-encryption key for
+-    // the immediately following Rekey -- ordinary rekey continues to use the UKEK
+-    ::EKCKeyItem keyItem;
++    // warm start makes its temporary TEK the MAC/outer-encryption key for the
++    // immediately following Rekey. The delivered keys are still wrapped with the
++    // UKEK: the temporary key is a TEK, and an APX answers a key wrapped with it
++    // with Failed to Decrypt.
++    ::EKCKeyItem keyItem = resolveUKEK(kmmRSI);
++    ::EKCKeyItem warmStartItem;
+     if (useWarmStartTEK) {
+         uint16_t temporaryKId = 0U;
+ 
+@@ -1687,9 +1693,7 @@ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRS
+         }
+ 
+         if (temporaryKId != 0U)
+-            keyItem = resolveWarmStartTEK(temporaryKId, kmmRSI);
+-    } else {
+-        keyItem = resolveUKEK(kmmRSI);
++            warmStartItem = resolveWarmStartTEK(temporaryKId, kmmRSI);
+     }
+ 
+     // if a valid key item was resolved, extract its key, algorithm ID, and key ID
+@@ -1737,7 +1741,7 @@ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRS
+     // key wrap; select an AES TEK already authorized for this subscriber
+     EKCKeyItem macTekItem;
+     if (useWarmStartTEK) {
+-        macTekItem = keyItem;
++        macTekItem = warmStartItem;
+     } else if (auth.authenticated) {
+         macTekItem = resolveTEK(auth.keyId, auth.algorithmId, kmmRSI);
+ 

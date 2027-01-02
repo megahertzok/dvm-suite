@@ -1,7 +1,7 @@
 """Everything the web interface can do, independent of HTTP."""
 import base64, io, json, os, re, secrets, shutil, tarfile, threading, time, urllib.parse
 from . import board, diag, ekc, jobs, vault, yamlform
-from .base import HERE, UserError, _int, _text
+from .base import HERE, UserError, _int, _text, both
 from .events import Events, Tailer
 from .feeds import Feeds
 from .more import More
@@ -14,6 +14,11 @@ BACKUP = tuple(FILES.values()) + LISTS + ('key_container.ekc', 'vault.json')
 CRYPTO_PW = 'master.crypto_container.password'
 # Rekeying over IP uses a small private network that exists only inside the FNE.
 IPNET, KMF_IP, KMF_PORT = '10.25.25.', '10.25.25.1', 64414
+
+
+# settings DVM reads as hex text, and IDs it reads as decimal
+HEX = ('nac', 'txNAC', 'netId', 'dmrNetId', 'sysId', 'siteId', 'rfssId', 'channelNo', 'rxChannelNo', 'tekKeyId', 'pSuperGroup', 'announcementGroup')
+DEC = ('id', 'rsi', 'peerId', 'parrotOverrideSrcId', 'sourceId', 'destinationId', 'sourceTGID', 'destinationTGID', 'mmdvmGatewayId', 'channelId', 'defaultNetIdleTalkgroup')
 
 
 class App(More):
@@ -408,8 +413,8 @@ class App(More):
             if kind == 'UKEK' and any(k['rsi'] == rsi for k in have):
                 raise UserError('Radio %d already has a UKEK. Delete the old one first.' % rsi)
             if kind == 'TEK' and any(k['kind'] == 'TEK' and k['kid'] == kid and k['alg'] == ekc.AES256 for k in have):
-                raise UserError('There is already a voice key with key ID %04X.' % kid)
-            ekc.add(root, kind, _text(d.get('name') or ('UKEK %s' % rsi if rsi else 'Key %04X' % kid), 'Name'), kid, sln, mat, rsi)
+                raise UserError('There is already a voice key with key ID %s.' % both(kid, 4))
+            ekc.add(root, kind, _text(d.get('name') or ('UKEK %s' % rsi if rsi else 'Key %s' % both(kid, 4)), 'Name'), kid, sln, mat, rsi)
             self._save_keys(root, pw)
         return dict(key=mat.upper(), kcv=ekc.check_value(mat))
 
@@ -638,7 +643,11 @@ class App(More):
 
     # ---- settings, raw files, history -------------------------------------
     def settings_form(self, which):
-        return [i for i in yamlform.parse(self.read_conf(which)) if i['path'] != CRYPTO_PW]
+        out = [i for i in yamlform.parse(self.read_conf(which)) if i['path'] != CRYPTO_PW]
+        for i in out:
+            leaf = i['path'].split('.')[-1]
+            i['base'] = 16 if which != 'fne' and leaf in HEX else 10 if leaf in DEC else 0
+        return out
 
     def settings_save(self, which, changes):
         if CRYPTO_PW in changes:

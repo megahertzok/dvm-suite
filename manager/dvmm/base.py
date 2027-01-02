@@ -7,6 +7,11 @@ class UserError(Exception):
     """Shown to the person as is."""
 
 
+def both(n, width=1):
+    """An ID in decimal and hex, always in this order."""
+    return '%d dec (%0*X hex)' % (n, width, n)
+
+
 def _int(v, lo, hi, name):
     if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
         raise UserError('%s must be a whole number from %d to %d.' % (name, lo, hi))

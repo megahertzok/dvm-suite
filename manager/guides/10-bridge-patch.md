@@ -10,7 +10,7 @@ Open **Bridge and patch**. Each one installs the first time you ask for it.
    - **A sound card**: pick the microphone and speaker.
 3. Press **Turn on**.
 
-For an encrypted talkgroup, enter the voice key ID in hex. The bridge gets the key from the KMF. Remember that the audio coming out of the bridge is not encrypted.
+For an encrypted talkgroup, enter the voice key ID, in decimal or hex. The bridge gets the key from the KMF. Remember that the audio coming out of the bridge is not encrypted.
 
 ## Patch two talkgroups
 
