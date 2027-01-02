@@ -23,6 +23,8 @@
     ["Fixed", "The FNE no longer stops when a radio sends IP data."]]}
  ],
  "manager": [
+  {"n": 5, "date": "2027-01-01", "programs": 6,
+   "items": [["Better", "Radio IDs show in decimal only, labeled DEC. Key IDs, CKRs, NACs, talkgroups and the KMF ID still show both."]]},
   {"n": 4, "date": "2027-01-01", "programs": 6,
    "items": [
     ["New", "A new look, in light and dark, with a menu grouped by application."],

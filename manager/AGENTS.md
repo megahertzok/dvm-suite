@@ -92,7 +92,8 @@ If one is broken, fix it before anything else.
 - The radio's **RSI equals its radio ID**. DVM drops a rekey message when they differ.
 - The **KMF ID** is the same in the radio, the keyloader and DVM Manager. The default is 9999999.
 - Each radio has **its own UKEK**, in CKR 61440 or higher. Voice keys go in 61439 or lower.
-- Write every key ID, CKR, NAC, radio ID and KMF ID in **both decimal and hex**, as `1001 dec (3E9 hex)`. Tools differ on which they want. DVM logs write hex as `$03E9`. Radio IDs in logs are decimal.
+- Write every key ID, CKR, NAC and KMF ID in **both decimal and hex**, as `1001 dec (3E9 hex)`. Tools differ on which they want. DVM logs write hex as `$03E9`.
+- Write radio IDs in **decimal only**, and say so: `48207 dec`. Every tool uses decimal for them.
 - The KMF sends **AES-256 keys only**.
 - A radio must be listed, enabled and allowed to rekey.
 - **The radio starts the rekey.** DVM cannot push one.

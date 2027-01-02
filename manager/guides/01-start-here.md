@@ -43,7 +43,7 @@ Use one machine for all of it: add DVM-FNE, then DVM-Host. Add DVM-EKC if your r
 | **UKEK** | A key that belongs to one radio. It protects new voice keys on their way there. |
 | **Key ID** | A label for a key, such as 1001 dec (3E9 hex). It is not secret. |
 | **CKR** or **SLN** | The slot a key sits in, such as 1001 dec (3E9 hex). |
-| **DEC** and **HEX** | Two ways to write the same number. DVM Manager always shows both, and every ID box comes as a pair. Type in either one. |
+| **DEC** and **HEX** | Two ways to write the same number. DVM Manager shows both for key IDs, CKRs, NACs, talkgroups and the KMF ID, and those boxes come as a pair. Type in either one. Radio IDs are decimal only, because every tool uses decimal for them. |
 | **RSI** | The ID used for rekeying. For a radio, it must equal the radio ID. |
 | **KMF** | Key management facility. What DVM and the radios call DVM-EKC. |
 | **OTAR** | Over-the-air rekeying. |
