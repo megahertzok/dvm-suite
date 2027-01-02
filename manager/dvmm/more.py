@@ -8,17 +8,6 @@ COLS = 12      # peer_list.dat: id, password, replica, alias, keys, inhibit, pri
 UP = ('name', 'enable', 'masterAddress', 'masterPort', 'password', 'peerId', 'encrypted', 'presharedKey', 'latitude', 'longitude', 'location', 'nakFallOver',
       'nakFallOverCount', 'packetDump', 'debug')
 HOST = r'[A-Za-z0-9.-]{1,253}'
-MODES = {1: 'dmr', 2: 'p25', 3: 'analog', 4: 'nxdn'}
-
-
-def _kid(v):
-    """DVM reads key IDs as hex text."""
-    return (_text(v, 'Key ID', r'[0-9A-Fa-f]{0,4}').upper().lstrip('0')) or ''
-
-
-def _num(h):
-    return int(h) if h.isdigit() else h or 1
-
 
 class More:
     cal_freq = None
@@ -110,7 +99,7 @@ class More:
             bad = [c['title'] for c in self.overview()['chain'] if c['state'] == 'fail']
         return dict(ekc=self.has_ekc(), trust=bool(self.settings.get('trust_center')), waiting=sy['waiting'], version=jobs.manager_version()['date'], bad=bad[:4],
                     calls=len(calls), talking=sum(1 for c in calls if c.get('live')), heard=heard, ber=ber, name=self.settings.get('name') or os.uname().nodename, role=self.settings.get('role'), model=jobs.machine()['model'] or os.uname().machine,
-                    services={w: self.services.status(w)['running'] for w in self.roles() + self.extras()}, installed=self.jobs.installed(),
+                    services={w: v['running'] for w, v in self.service_map().items()}, instances=[dict(id=i['id'], kind=i['kind'], name=i['name'], running=i['service']['running']) for i in self.instances.list()], installed=self.jobs.installed(),
                     locked=self.locked(), claimed='admin' in self.settings)
 
     @staticmethod
@@ -136,9 +125,12 @@ class More:
         add(u.machine in ('aarch64', 'x86_64'), '64-bit system (%s, %s)' % (osn, u.machine), 'install', 'Use the 64-bit version of the system.')
         need = self.roles()
         add(bool(need) or None, 'Set up as: ' + {'both': 'site and FNE', 'host': 'site only', 'fne': 'FNE only'}.get(self.settings.get('role'), 'nothing yet'), 'install', 'Finish setup.')
-        for w in need + self.extras():
+        for w in need:
             add(w in sysi['installed'], jobs.PROGRAMS[w] + ' installed', 'install', 'Install it on the System page.')
             add(self.services.status(w)['running'], jobs.PROGRAMS[w] + ' running', 'troubleshoot', 'Start it on the System page, then read its log.')
+        for i in self.instances.list():
+            if i.get('on', True):
+                add(i['service']['running'], '%s running' % i['name'], 'troubleshoot', 'Start it on the Audio page, then read its log.')
         try:
             commit = open(os.path.join(self.services.bindir, 'commit')).read().strip()
         except OSError:
@@ -184,7 +176,8 @@ class More:
         return dict(rows=out, text='\n'.join(L))
 
     def extras(self):
-        return tuple(w for w in ('bridge', 'patch') if w in (self.settings.get('extras') or []))
+        """Which of the bridge and the patch have at least one instance here."""
+        return self.instances.kinds()
 
     # ---- remote access ----------------------------------------------------------
     def remote(self):
@@ -258,7 +251,8 @@ class More:
         self._reload('/reload-peers')
 
     def _own_ids(self, which=('host', 'bridge', 'patch')):
-        return {yamlform.get(self.read_conf(w), 'network.id') for w in which if self.read_conf(w)}
+        ids = {yamlform.get(self.read_conf('host'), 'network.id')} if 'host' in which and self.read_conf('host') else set()
+        return ids | {int(i['peer']) for i in self.instances.rows() if ('bridge' if i['kind'] != 'patch' else 'patch') in which}
 
     def peers_get(self):
         out = []
@@ -367,79 +361,6 @@ class More:
             m = re.search(r'Audio %s Devices:\n((?:\s+\d+: .*\n?)*)' % k, r.stdout + r.stderr)
             out[k.lower()] = [l.split(': ', 1)[1].strip() for l in (m.group(1) if m else '').split('\n') if ': ' in l]
         return out
-
-    def extra_get(self, w):
-        t = self.read_conf(w)
-        g = lambda k: yamlform.get(t, k) if t else None
-        on = w in self.extras()
-        out = dict(installed=w in self.jobs.installed(), on=on, service=self.services.status(w) if on else None)
-        if w == 'patch':
-            out.update({k: g('network.' + k) for k in ('sourceTGID', 'destinationTGID', 'twoWay')}, mode=MODES.get(g('system.digiMode'), 'p25'),
-                       srcKey=g('network.srcTek.tekKeyId') if g('network.srcTek.enable') else '', dstKey=g('network.dstTek.tekKeyId') if g('network.dstTek.enable') else '',
-                       reflector=bool(g('system.mmdvmP25Reflector')), gateway=bool(g('system.mmdvmDMRGateway')),
-                       gwAddress=g('network.mmdvmGatewayAddress') or '127.0.0.1', gwPort=g('network.mmdvmGatewayPort') or 42020)
-        else:
-            try:
-                env = dict(re.findall(r'^(IN|OUT)=(\d+)$', open(self.p('bridge.env')).read(), re.M))
-            except OSError:
-                env = {}
-            out.update(tg=g('network.destinationId'), source=g('network.sourceId'), mode=MODES.get(g('system.txMode'), 'p25') if t else 'p25',
-                       key=g('system.tek.tekKeyId') if g('system.tek.enable') else '', audio='card' if g('system.localAudio') else 'udp', usrp=bool(g('system.udpUsrp')),
-                       sendAddress=g('system.udpSendAddress') or '127.0.0.1', sendPort=g('system.udpSendPort') or 34001, recvPort=g('system.udpReceivePort') or 32001,
-                       rxGain=g('system.rxAudioGain') or 1.0, txGain=g('system.txAudioGain') or 1.0, devices=self.audio_devices(), inDev=int(env.get('IN', 0)), outDev=int(env.get('OUT', 0)))
-        return out
-
-    def extra_save(self, w, d):
-        if w not in ('bridge', 'patch'):
-            raise UserError('Unknown program.')
-        if d.get('off'):
-            if self.services.status(w)['running']:
-                self._try_service(w, 'stop')
-            self.settings['extras'] = [x for x in self.extras() if x != w]
-            return self.save_settings()
-        if w not in self.jobs.installed():
-            raise UserError('Install it first, on the System page.')
-        t = self.read_conf(w) or open(os.path.join(HERE, 'templates', w + '-config.example.yml')).read()
-        n, pid = self._fne_login(), 100901 if w == 'bridge' else 100902
-        ch = {'daemon': False, 'log.useSyslog': False, 'log.filePath': self.logs, 'log.fileRoot': w.upper(), 'log.displayLevel': 0, 'network.id': pid, 'network.address': n['address'],
-              'network.port': n['port'], 'network.password': n['password'], 'network.encrypted': True, 'network.presharedKey': n['psk'], 'system.identity': w.upper()}
-        if n['kmf']:
-            ch['network.kmfPresharedKey'] = n['kmf']
-        mode = {v: k for k, v in MODES.items()}.get(d.get('mode'))
-        if not mode or w == 'patch' and mode > 2:
-            raise UserError('Pick a mode.')
-        top = 16777215 if mode == 1 else 65535
-        if w == 'patch':
-            a, b = _int(d.get('sourceTGID'), 1, top, 'From talkgroup'), _int(d.get('destinationTGID'), 1, top, 'To talkgroup')
-            if a == b:
-                raise UserError('Pick two different talkgroups.')
-            if d.get('reflector') and mode != 2 or d.get('gateway') and mode != 1:
-                raise UserError('The MMDVM reflector is for P25 and the MMDVM gateway is for DMR.')
-            s, e = _kid(d.get('srcKey')), _kid(d.get('dstKey'))
-            secure = bool(s or e)
-            ch.update({'network.sourceTGID': a, 'network.destinationTGID': b, 'network.twoWay': bool(d.get('twoWay')), 'system.digiMode': mode,
-                       'network.srcTek.enable': bool(s), 'network.srcTek.tekKeyId': _num(s), 'network.dstTek.enable': bool(e), 'network.dstTek.tekKeyId': _num(e),
-                       'system.mmdvmP25Reflector': bool(d.get('reflector')), 'system.mmdvmDMRGateway': bool(d.get('gateway')),
-                       'network.mmdvmGatewayAddress': _text(d.get('gwAddress') or '127.0.0.1', 'Gateway address', HOST), 'network.mmdvmGatewayPort': _int(d.get('gwPort') or 42020, 1, 65535, 'Gateway port')})
-        else:
-            k, udp = _kid(d.get('key')), d.get('audio') != 'card'
-            secure = bool(k)
-            ch.update({'network.destinationId': _int(d.get('tg'), 1, top, 'Talkgroup'), 'network.sourceId': _int(d.get('source'), 1, 16777215, 'Radio ID'), 'system.txMode': mode,
-                       'system.tek.enable': secure, 'system.tek.tekKeyId': _num(k), 'system.localAudio': not udp, 'system.udpAudio': udp, 'system.udpUsrp': bool(d.get('usrp')),
-                       'system.udpSendAddress': _text(d.get('sendAddress') or '127.0.0.1', 'Send address', HOST), 'system.udpSendPort': _int(d.get('sendPort') or 34001, 1, 65535, 'Send port'),
-                       'system.udpReceivePort': _int(d.get('recvPort') or 32001, 1, 65535, 'Receive port'), 'system.rxAudioGain': float(d.get('rxGain') or 1), 'system.txAudioGain': float(d.get('txGain') or 1)})
-        if secure and not n['kmf']:
-            raise UserError('Encryption here needs the FNE on this same machine, because that is where the keys are.')
-        if w == 'bridge':
-            self.write('bridge.env', 'IN=%d\nOUT=%d\n' % (_int(d.get('inDev') or 0, 0, 99, 'Input'), _int(d.get('outDev') or 0, 0, 99, 'Output')), keep=False)
-        self.write(w + '-config.yml', yamlform.set_many(t, ch))
-        self.settings['extras'] = sorted(set(self.extras()) | {w})
-        self.save_settings()
-        if secure:
-            head, rows = self._peer_rows()
-            if not any(c[0] == str(pid) and c[4] == '1' for c in rows):
-                self._save_peers(head, [c for c in rows if c[0] != str(pid)] + [[str(pid), '', '0', w, '1', '0', '0', '0', '4', '40000', '0', '1']])
-        self._try_service(w, 'restart')
 
     # ---- direct commands ------------------------------------------------------
     def control_run(self, cid, vals, safe_only=False):

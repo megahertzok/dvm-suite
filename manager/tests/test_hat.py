@@ -181,7 +181,7 @@ try:
     ok('the switch message really goes on the air, under the key the radio just took', sw and (sw['outer'], sw['mackid'], sw['mac']) == ('1001', '1001', 'good'), (sw, [x['text'] for x in seen('KMM')[-4:]]))
     time.sleep(2); hat.hear(bytes.fromhex(air('switched', 48207, 0x293, 4, '5A' * 32, 1001, sw['mn'])))
     ok('the radio says it switched, and the rekey is over', until(lambda: seen('CHANGEOVER_RSP'), 15) and until(lambda: any('switched' in s['title'] for r in api('rekeys')['rekeys'] for s in r['steps']), 10), api('rekeys'))
-    for n, name, req in ((5, 'in the clear', air('hello', 48207, 0x293, 5)), (7, 'encrypted with its voice key', air('ehello', 48207, 0x293, 7, '5A' * 32, 1001))):
+    for n, name, req in ((7, 'in the clear', air('hello', 48207, 0x293, 7)), (9, 'encrypted with its voice key', air('ehello', 48207, 0x293, 9, '5A' * 32, 1001))):
         time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(req))
         w2 = until(lambda: heard('warm clear'), 15); ok('asks again, ' + name, w2 and len(w2['key']) == 64, [x['text'] for x in seen('KMM')[-4:]])
         time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, n + 1, w2['key'], w2['kid'], 0x20, w2['mn'], w2['kid'], 0)))
@@ -190,6 +190,32 @@ try:
         ok('  and is told to switch', until(lambda: heard('switch encrypted', '5A' * 32), 15))
     shown = lambda: [s for r in api('rekeys')['rekeys'] for s in r['steps'] if '1001 dec (03E9 hex)' in s['title'] and s['state'] == 'ok']
     ok('the page shows the key accepted, in decimal and hex', until(shown, 10), api('rekeys'))
+
+    # ---- radio commands on a conventional channel, and a rekey the KMF starts
+    tsdus = lambda: [x for x in (air('tsdu', f.hex()) for f in list(hat.sent) if len(f) == 45) if x.startswith('lco')]
+    time.sleep(2); hat.sent.clear(); r = api('radios/command', command='check', rid=48207); ok('a radio check is accepted', 'error' not in r, r)
+    ok('and really goes on the air', until(lambda: [x for x in tsdus() if 'lco=24' in x and 'dst=48207' in x and 'func=0' in x], 10), tsdus())
+    time.sleep(1); hat.hear(bytes.fromhex(air('tsack', 48207, 0x293, 128)))
+    ok('the radio\'s answer reaches the FNE', until(lambda: any(o.get('operation') == 'radio-check' and o.get('state') == 'succeeded' for o in api('commands')['fne']), 10), [(o.get('operation'), o.get('state')) for o in api('commands')['fne']])
+    ok('and the Radios page knows', until(lambda: any(c['dir'] == 'answer' and c['radio'] == 48207 for c in api('commands')['sent']), 5), list(api('commands')['sent']))
+    hat.sent.clear(); api('radios/command', command='page', rid=48207)
+    ok('a call alert goes on the air', until(lambda: [x for x in tsdus() if 'lco=1f' in x and 'dst=48207' in x], 10), tsdus())
+    hat.sent.clear(); api('radios/command', command='inhibit', rid=48207)
+    ok('an inhibit goes on the air', until(lambda: [x for x in tsdus() if 'lco=24' in x and 'func=127' in x], 10), tsdus())
+    time.sleep(1); hat.sent.clear(); r = api('radios/command', command='rekey', rid=48207); ok('the KMF can start a rekey itself', 'error' not in r, r)
+    w3 = until(lambda: heard('warm clear'), 15); ok('a warm start goes out with no request from the radio', w3 and len(w3['key']) == 64, [x['text'] for x in seen('KMM')[-3:]])
+    ok('a second one is refused while the first waits', 'already' in api('radios/command', command='rekey', rid=48207).get('error', ''))
+    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 5, w3['key'], w3['kid'], 0x20, w3['mn'], w3['kid'], 0)))
+    v3 = until(lambda: heard('rekey encrypted', w3['key']), 15); ok('and the radio gets its key again', v3 and v3['key'] == '5A' * 32, v3)
+    time.sleep(2); hat.sent.clear(); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 6, w3['key'], w3['kid'], 0x1E, v3['mn'], 1001, 0)))
+    kmfrun = lambda: [r for r in api('rekeys')['rekeys'] if any('KMF asked' in s['title'] for s in r['steps'])]
+    ok('the tracker calls it a KMF-started rekey', until(kmfrun, 10))
+    ok('and sees the key accepted', until(lambda: any(s['id'] == 'key' and s['state'] == 'ok' for s in kmfrun()[0]['steps']), 15), kmfrun())
+    # rekey when heard: queue it, then let the radio finish a voice call
+    api('radios/bulk', rids=[48207], action='queue'); ok('a rekey can wait for the radio', api('radios')['radios'][0].get('pending'))
+    time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(air('tsack', 48207, 0x293, 128)))
+    ok('a radio heard again gets the warm start by itself', until(lambda: heard('warm clear'), 15), (api('commands'), [x['text'] for x in seen('KMM')[-3:]], open(T + '/out').read()[-1500:]))
+    api('radios/bulk', rids=[48207], action='unqueue'); ok('and it can be called off', not api('radios')['radios'][0].get('pending'))
 
     # ---- the rest of a rekey over IP, through the same board
     packets = lambda: [x for x in (air('read', f.hex()) for f in list(hat.sent) if len(f) > 27 and len(set(f)) > 1) if x.startswith('fmt')]

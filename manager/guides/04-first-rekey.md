@@ -71,4 +71,8 @@ Motorola's guides say a failed rekey gives a bad-key tone and **Rekey fail**. Th
 
 Still stuck? Turn on **Detailed log** under **Key settings**, try once more, and read the log.
 
-DVM cannot push a rekey. The radio has to ask.
+## Starting it from here
+
+With DVM programs build 8, the KMF can start a rekey itself: **Radios**, **Manage**, **Commands**, **Rekey now** sends a warm start to that radio, and the Rekeying page follows it from there. Tick several radios and press **Rekey now** in the bar to do them in turn.
+
+Motorola's Secure Communications guide says a conventional radio only takes a rekey right after it sends data or finishes an inbound call, and tries at most once every 10 minutes. So a radio that is idle may not answer **Rekey now**. **Rekey when heard** queues it instead: the next time the radio sends data, finishes a call or answers a radio check, the warm start goes out. A radio that answers **Unable to Decrypt** to a call is queued by itself. The queue is under **Recent commands** on the Radios page, where you can also stop waiting.

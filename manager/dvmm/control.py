@@ -25,24 +25,24 @@ C = [
     ('host-nxdnaffs', 'host', 'Reports', 'NXDN affiliations at this site', '', G, '/nxdn/report-affiliations', '', ''),
 ]
 for cid, label, note, extra, flag in (
-        ('check', 'Radio check', 'The answer shows under Radio command results.', '', ''), ('page', 'Page', '', '', ''), ('status-query', 'Ask for status', '', '', ''),
+        ('check', 'Radio check', 'The answer shows under Radio command results, and under Radios.', '', ''), ('page', 'Call alert', 'The radio beeps and shows who called.', '', ''), ('status-query', 'Ask for status', '', '', ''),
         ('message-update', 'Send a status message', '', ' message:int', ''), ('inhibit', 'Inhibit', 'Disables the radio.', '', 'ask'), ('uninhibit', 'Uninhibit', '', '', ''),
         ('dyn-regrp', 'Move to a talkgroup', '', ' tgId:tg', 'ask'), ('dyn-regrp-cancel', 'Cancel the move', '', '', ''),
         ('dyn-regrp-lock', 'Lock its selector', '', '', 'ask'), ('dyn-regrp-unlock', 'Unlock its selector', '', '', ''),
-        ('group-aff-req', 'Ask what talkgroup it is on', '', '', ''), ('unit-reg', 'Tell it to register', '', '', '')):
-    C.append(('p25-' + cid, 'fne', 'P25 radio commands, for a trunked system', label, note, P, '/p25/rid#command=' + cid, RID + extra + ' ' + PEER, flag))
+        ('group-aff-req', 'Ask what talkgroup it is on', '', '', 'trunk'), ('unit-reg', 'Tell it to register', '', '', 'trunk')):
+    C.append(('p25-' + cid, 'fne', 'Radio commands', label, note, P, '/p25/rid#command=' + cid, RID + extra + ' ' + PEER, flag))
 for cid, label, flag in (('check', 'Radio check', ''), ('page', 'Page', ''), ('inhibit', 'Inhibit', 'ask'), ('uninhibit', 'Uninhibit', '')):
     C.append(('dmr-' + cid, 'fne', 'DMR radio commands', label, '', P, '/dmr/rid#command=' + cid, RID + ' slot:int:1,2 ' + PEER, flag))
 for cid, label, note, extra, flag in (
         ('check', 'Radio check', '', '', ''), ('page', 'Page', '', '', ''), ('inhibit', 'Inhibit', 'Disables the radio.', '', 'ask'), ('uninhibit', 'Uninhibit', '', '', ''),
         ('dyn-regrp', 'Move to a talkgroup', '', ' tgId:tg', 'ask'), ('dyn-regrp-cancel', 'Cancel the move', '', '', ''),
         ('dyn-regrp-lock', 'Lock its selector', '', '', 'ask'), ('dyn-regrp-unlock', 'Unlock its selector', '', '', ''),
-        ('group-aff-req', 'Ask what talkgroup it is on', '', '', ''), ('unit-reg', 'Tell it to register', '', '', ''),
+        ('group-aff-req', 'Ask what talkgroup it is on', '', '', 'trunk'), ('unit-reg', 'Tell it to register', '', '', 'trunk'),
         ('emerg', 'Send an emergency alarm', 'Radios on the channel will alert.', ' srcId:rid', 'ask')):
-    C.append(('site-' + cid, 'host', 'P25 at this site, for a trunked system', label, note, P, '/p25/rid#command=' + cid, RID + extra, flag))
+    C.append(('site-' + cid, 'host', 'Radio commands, this site only', label, note, P, '/p25/rid#command=' + cid, RID + extra, flag))
 C += [
-    ('site-mfid', 'host', 'P25 at this site, for a trunked system', 'Set the manufacturer code', '', P, '/p25/rid#command=p25-setmfid', 'mfId:int', 'ask'),
-    ('site-rawtsbk', 'host', 'P25 at this site, for a trunked system', 'Send a raw TSBK', '24 hex characters, straight to the air.', P, '/p25/raw-tsbk', 'tsbk:hex24', 'ask'),
+    ('site-mfid', 'host', 'Radio commands, this site only', 'Set the manufacturer code', '', P, '/p25/rid#command=p25-setmfid', 'mfId:int', 'ask'),
+    ('site-rawtsbk', 'host', 'Radio commands, this site only', 'Send a raw TSBK', '24 hex characters, straight to the air.', P, '/p25/raw-tsbk', 'tsbk:hex24', 'ask'),
 ]
 for cid, label, flag in (('check', 'Radio check', ''), ('page', 'Page', ''), ('inhibit', 'Inhibit', 'ask'), ('uninhibit', 'Uninhibit', '')):
     C.append(('sitedmr-' + cid, 'host', 'DMR, this site only', label, '', P, '/dmr/rid#command=' + cid, RID + ' slot:int:1,2', flag))
@@ -65,9 +65,6 @@ C += [
     ('fne-z-active', 'fne', 'Reload and counters', 'Zero active calls', '', G, '/stat-reset-active-calls', '', 'ask'),
     ('fne-z-coll', 'fne', 'Reload and counters', 'Zero call collisions', '', G, '/stat-reset-call-collisions', '', 'ask'),
     ('fne-z-sw', 'fne', 'Reload and counters', 'Zero call switches', '', G, '/stat-reset-call-switches', '', 'ask'),
-    ('alias-list', 'fne', 'Radio names', 'List radio names', '', G, '/rid/alias/query', '', ''),
-    ('alias-add', 'fne', 'Radio names', 'Name a radio', '', P, '/rid/alias/add+/rid/alias/commit', 'rid:rid alias:text', ''),
-    ('alias-del', 'fne', 'Radio names', 'Remove a name', '', P, '/rid/alias/delete+/rid/alias/commit', 'rid:rid', ''),
     ('p25-dbg', 'host', 'Detailed logging', 'P25 detail', 'Shows every P25 message in the log.', G, '/p25/debug/{on}/{on}', 'on:onoff', ''),
     ('p25-tsbk', 'host', 'Detailed logging', 'P25 raw signaling', '', G, '/p25/dump-tsbk/{on}', 'on:onoff', ''),
     ('dmr-dbg', 'host', 'Detailed logging', 'DMR detail', '', G, '/dmr/debug/{on}/{on}', 'on:onoff', ''),

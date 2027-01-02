@@ -4,6 +4,10 @@ from . import board, diag, ekc, jobs, passkeys, vault, yamlform
 from .base import HERE, UserError, _int, _text, both
 from .events import Events, Tailer
 from .feeds import Feeds
+from .fleet import Fleet
+from .groups import Groups
+from .instances import Instances
+from .console import Console
 from .more import More
 from .rest import DvmRest, RestError
 from .services import Services
@@ -21,7 +25,7 @@ HEX = ('nac', 'txNAC', 'netId', 'dmrNetId', 'sysId', 'siteId', 'rfssId', 'channe
 DEC = ('id', 'rsi', 'peerId', 'parrotOverrideSrcId', 'sourceId', 'destinationId', 'sourceTGID', 'destinationTGID', 'mmdvmGatewayId', 'channelId', 'defaultNetIdleTalkgroup')
 
 
-class App(More):
+class App(More, Fleet):
     def __init__(self, conf, logs, bindir, mode, run):
         self.conf, self.logs, self.run = conf, logs, run
         self.kek = self.salt = self.key_pw = None   # RAM only
@@ -31,13 +35,16 @@ class App(More):
         self.settings = {}
         if os.path.exists(self.p('manager.json')):
             self.settings = json.load(open(self.p('manager.json')))
+        self.groups = Groups(self)
         self.services = Services(mode, bindir, conf, run)
         self.jobs, self.cal = jobs.Jobs(mode, bindir, conf), None
+        self.instances, self.console = Instances(self), Console(self)
         self.events = Events()
         self.events.unknown_file = os.path.join(logs, 'unidentified.txt')
         self.fne, self.host = DvmRest('The FNE'), DvmRest('dvmhost')
         self.tails = [Tailer(self.events, w, os.path.join(logs, w.upper() + '-*.log')) for w in FILES]
         self.feeds = Feeds(self)
+        self.events.subs.append(self._on_event)
         self._live, self._live_at = {}, 0
         self._recover()
         for t in self.tails:
@@ -82,9 +89,11 @@ class App(More):
         """Start what this machine is set up to run."""
         if 'fne' in self.roles():
             self.render()
-        for w in self.roles() + self.extras():
+        for w in self.roles():
             if not self.services.status(w)['running']:
                 self._try_service(w, 'start')
+        self.instances.start_all()
+        self.console.refresh()
 
     def signed_in(self, password):
         """Called with a password that has just been checked."""
@@ -187,7 +196,7 @@ class App(More):
             calls = [dict(c, name=names.get(c['src'], '')) for c in list(ev.calls)[-12:][::-1]]
             quality = list(ev.quality)
         return dict(ekc=self.has_ekc(), locked=self.locked() and self.has_ekc(), role=self.settings.get('role'), name=self.settings.get('name', ''), chain=chain, audit=diag.audit(self),
-                    services={w: self.services.status(w) for w in self.roles() + self.extras()}, calls=calls, quality=quality,
+                    services=self.service_map(), instances=self.instances.list(), calls=calls, quality=quality,
                     rekeys=ev.rekeys()[:4], names=names, peers=live.get('peers') or [], modem=(live.get('host') or {}).get('modem'),
                     host=live.get('host'), now=time.time())
 
@@ -210,11 +219,14 @@ class App(More):
         if w == 'ekc':
             return self.ekc(False)
         if w in ('bridge', 'patch'):
-            return self.extra_save(w, {'off': True})
+            for i in [i for i in self.instances.rows() if ('bridge' if i['kind'] != 'patch' else 'patch') == w]:
+                self.instances.delete(i['id'])
+            self.console.refresh()
+            return
         if w not in self.roles():
             raise UserError('That is not set up here.')
-        if w == 'fne' and self.extras():
-            raise UserError('The bridge and the patch here log in to this FNE. Remove them first.')
+        if w == 'fne' and self.instances.rows():
+            raise UserError('The bridges, patches and console channels here log in to this FNE. Remove them first.')
         self._try_service(w, 'stop')
         left = [x for x in self.roles() if x != w]
         self.settings['role'] = left[0] if left else None
@@ -311,7 +323,21 @@ class App(More):
                 self._try_service(w, 'restart')
         self._live_at = 0
 
+    def service_map(self):
+        """Every program here and whether it runs. The bridge and the patch count as running when any of theirs does."""
+        out = {w: self.services.status(w) for w in self.roles()}
+        for k in self.instances.kinds():
+            mine = [i for i in self.instances.list() if ('bridge' if i['kind'] != 'patch' else 'patch') == k]
+            run = sum(1 for i in mine if i['service']['running'])
+            out[k] = dict(running=run > 0, state='%d of %d running' % (run, len(mine)), enabled=False, count=len(mine))
+        return out
+
     def _try_service(self, w, a):
+        if w in ('bridge', 'patch'):
+            for i in self.instances.rows():
+                if ('bridge' if i['kind'] != 'patch' else 'patch') == w:
+                    self.instances.act(i['id'], a)
+            return
         try:
             if w == 'fne' and a in ('start', 'restart'):
                 self.render()
@@ -420,7 +446,10 @@ class App(More):
             return ekc.empty(), pw
 
     def keys_list(self):
-        return ekc.listing(self._ekc()[0])
+        out = ekc.listing(self._ekc()[0])
+        for k in out:
+            k['groups'] = self.groups.of('keys', 'TEK:%d' % k['kid']) if k['kind'] == 'TEK' else []
+        return out
 
     def _save_keys(self, root, pw):
         self.write('key_container.ekc', ekc.dumps(root, pw))
@@ -481,6 +510,8 @@ class App(More):
                 raise UserError('The key list changed. Refresh and try again.')
             ekc.delete(root, kind, index)
             self._save_keys(root, pw)
+            if kind == 'TEK':
+                self.groups.drop('keys', 'TEK:%d' % k['kid'])
 
     def key_import(self, blob, password):
         try:
@@ -518,7 +549,7 @@ class App(More):
             keys = []
         uk = {k['rsi']: k for k in keys if k['kind'] == 'UKEK'}
         teks = {k['kid'] for k in keys if k['kind'] == 'TEK' and k['alg'] == ekc.AES256}
-        out = []
+        out, pend = [], self.pending()
         for c in self._rid_rows()[1]:
             rid, kids = int(c[0]), [int(x, 16) for x in c[6].split('|') if re.fullmatch(r'[0-9A-Fa-f]{1,4}', x)]
             k = uk.get(rid) or uk.get(0)
@@ -533,7 +564,8 @@ class App(More):
                 todo.append('No AES voice key it may have')
             seen = self.events.radios.get(rid, {})
             out.append(dict(rid=rid, enabled=c[1] == '1', alias=c[2], ip=c[3], canRequestKeys=c[4] == '1', canRekey=c[5] == '1', kids=kids,
-                            ukek=k and k['kcv'], todo=todo, ready=not todo, last=seen.get('last'), what=seen.get('what')))
+                            ukek=k and k['kcv'], todo=todo, ready=not todo, last=seen.get('last'), what=seen.get('what'), peer=seen.get('peer'),
+                            groups=self.groups.of('radios', rid), pending=pend.get(str(rid))))
         known = {r['rid'] for r in out}
         for rid, s in list(self.events.radios.items()):
             if rid not in known and rid > 0:
@@ -623,12 +655,8 @@ class App(More):
         with self.lock:
             head, rows = self._rid_rows()
             self._save_rids(head, [c for c in rows if int(c[0]) != rid])
-
-    def radio_cmd(self, d):
-        if d.get('command') not in ('check', 'page', 'inhibit', 'uninhibit'):
-            raise UserError('Unknown radio command.')
-        self.connect()
-        return self.fne.put('/p25/rid', dict(command=d['command'], dstId=_int(d.get('rid'), 1, 9999999, 'Radio ID')))
+            self.groups.drop('radios', rid)
+            self.cancel_rekey(rid)
 
     # ---- talkgroups, sites ------------------------------------------------
     def talkgroups(self):
@@ -640,23 +668,34 @@ class App(More):
         slot = _int(d.get('slot', 1), 1, 2, 'Slot')
         cur = next((t for t in self.talkgroups() if t['source']['tgid'] == tg and t['source']['slot'] == slot), None)
         body = cur or dict(config=dict(affiliated=False, inclusion=[], exclusion=[], rewrite=[], always=[], preferred=[], permittedRids=[]))
-        body['config'].setdefault('permittedRids', [])
+        for k in ('inclusion', 'exclusion', 'rewrite', 'always', 'preferred', 'permittedRids'):
+            body['config'].setdefault(k, [])
         body.update(name=_text(d.get('name'), 'Name'), alias=_text(d.get('alias'), 'Description'), source=dict(tgid=tg, slot=slot))
         body['config'].update(active=bool(d.get('active', True)), parrot=bool(d.get('parrot')), strapping=_int(d.get('strapping', 0), 0, 2, 'Encryption'))
         if 'affiliated' in d:
             body['config']['affiliated'] = bool(d['affiliated'])
         for k in ('inclusion', 'exclusion', 'always', 'preferred', 'permittedRids'):
             if k in d:
-                body['config'][k] = [int(x) for x in re.findall(r'\d{1,9}', str(d[k]))]
+                v = d[k]
+                body['config'][k] = sorted({int(x) for x in v if str(x).isdigit()} if isinstance(v, list) else {int(x) for x in re.findall(r'\d{1,9}', str(v))})
         if 'rewrite' in d:
-            body['config']['rewrite'] = [dict(peerid=int(a), tgid=int(b), slot=int(c or 1)) for a, b, c in re.findall(r'(\d{1,9})\s*:\s*(\d{1,8})(?:\s*:\s*([12]))?', str(d['rewrite']))]
+            v = d['rewrite']
+            if isinstance(v, list):
+                body['config']['rewrite'] = [dict(peerid=_int(x.get('peerid'), 1, 999999999, 'Site ID'), tgid=_int(x.get('tgid'), 1, 16777215, 'Talkgroup'), slot=_int(x.get('slot') or 1, 1, 2, 'Slot')) for x in v]
+            else:
+                body['config']['rewrite'] = [dict(peerid=int(a), tgid=int(b), slot=int(c or 1)) for a, b, c in re.findall(r'(\d{1,9})\s*:\s*(\d{1,8})(?:\s*:\s*([12]))?', str(v))]
+        if body['config']['inclusion'] and body['config']['exclusion']:
+            raise UserError('Pick either the sites that carry it or the sites that never do, not both.')
         self.fne.put('/tg/add', body)
         self.fne.get('/tg/commit')
+        if 'groups' in d:
+            self.groups.assign('talkgroups', ['%d:%d' % (tg, slot)], add=list(d['groups'] or []), remove=[g['id'] for g in self.groups.tree('talkgroups') if g['id'] not in (d['groups'] or [])])
 
     def tg_delete(self, d):
         self.connect()
         self.fne.put('/tg/delete', dict(tgid=_int(d.get('tgid'), 0, 16777215, 'Talkgroup'), slot=_int(d.get('slot'), 0, 2, 'Slot')))
         self.fne.get('/tg/commit')
+        self.groups.drop('talkgroups', '%s:%s' % (d.get('tgid'), d.get('slot')))
 
     def network(self):
         t = self.read_conf('fne')
@@ -668,6 +707,9 @@ class App(More):
             out['tgs'] = self.talkgroups()
         except RestError as e:
             out['err'] = str(e)
+        for t in out['tgs']:
+            t['groups'] = self.groups.of('talkgroups', '%d:%d' % (t['source']['tgid'], t['source'].get('slot', 1)))
+        out['sites'], out['trunking'], out['groups'] = self.sites(), self.trunking(), self.groups.tree('talkgroups')
         return out
 
     def set_kmf(self, d):
@@ -690,25 +732,53 @@ class App(More):
         self._try_service('fne', 'restart')
 
     # ---- settings, raw files, history -------------------------------------
+    def _which(self, which):
+        """(program, file, instance or None). 'fne', 'host', or 'bridge:<id>' / 'patch:<id>' for one instance."""
+        if which in ('fne', 'host'):
+            return which, FILES[which], None
+        kind, _, iid = str(which).partition(':')
+        i = self.instances.get(iid) if kind in ('bridge', 'patch') and iid else None
+        if not i:
+            raise UserError('Unknown program.')
+        return kind, os.path.basename(self.instances.conf(i)), i
+
     def settings_form(self, which):
-        out = [i for i in yamlform.parse(self.read_conf(which)) if i['path'] != CRYPTO_PW]
+        prog, name, inst = self._which(which)
+        try:
+            text = open(self.p(name)).read()
+        except OSError:
+            text = ''
+        out = [i for i in yamlform.parse(text) if i['path'] != CRYPTO_PW]
         for i in out:
             leaf = i['path'].split('.')[-1]
-            i['base'] = 16 if which != 'fne' and leaf in HEX else 10 if leaf in DEC else 0
-        return out
+            i['base'] = 16 if prog != 'fne' and leaf in HEX else 10 if leaf in DEC else 0
+        return self.settings_meta(prog, out)
 
     def settings_save(self, which, changes):
         if CRYPTO_PW in changes:
             raise UserError('The key file password is managed for you and never stored in this file.')
+        prog, name, inst = self._which(which)
         try:
-            text = yamlform.set_many(self.read_conf(which), changes)
+            text = yamlform.set_many(open(self.p(name)).read(), changes)
         except (KeyError, ValueError) as e:
             raise UserError(str(e.args[0]))
-        self.write(FILES[which], text)
-        self._try_service(which, 'restart')
+        except OSError:
+            raise UserError('That settings file is not there.')
+        self.write(name, text)
+        if inst:
+            self.instances.act(inst['id'], 'restart')
+        else:
+            self._try_service(which, 'restart')
+
+    def programs(self):
+        """What the settings and file pages can open: the programs here, then each bridge and patch."""
+        out = [dict(which=w, name=jobs.PROGRAMS[w].replace('dvm', 'DVM-').replace('fne', 'FNE').replace('host', 'Host')) for w in self.roles()]
+        out += [dict(which='%s:%s' % ('bridge' if i['kind'] != 'patch' else 'patch', i['id']), name=i['name']) for i in self.instances.rows()]
+        return out
 
     def file_names(self):
-        return [f for f in tuple(FILES.values()) + LISTS if os.path.exists(self.p(f))]
+        mine = [os.path.basename(self.instances.conf(i)) for i in self.instances.rows()]
+        return [f for f in (FILES['host'], FILES['fne']) + tuple(mine) + LISTS if os.path.exists(self.p(f))]
 
     def file_get(self, name):
         if name not in self.file_names():
@@ -730,8 +800,9 @@ class App(More):
             except KeyError:
                 raise UserError('The crypto_container password line is missing. Put it back; its value is filled in for you.')
         self.write(name, text)
-        if name in ('bridge-config.yml', 'patch-config.yml'):
-            self._try_service(name.split('-')[0], 'restart')
+        mine = [i for i in self.instances.rows() if os.path.basename(self.instances.conf(i)) == name]
+        if mine:
+            self.instances.act(mine[0]['id'], 'restart')
         elif name == 'config.yml':
             self._try_service('host', 'restart')
         elif name == 'fne-config.yml':

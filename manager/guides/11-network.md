@@ -3,11 +3,22 @@
 ## Add a talkgroup
 
 1. **Talkgroups and sites**, then **Add a talkgroup**.
-2. Give it a number and a name.
-3. Choose **Encrypted only** to keep clear calls off it.
-4. Save. It works right away.
+2. **Talkgroup**: number, name, description, on or off, parrot, and the groups it belongs to.
+3. **Encryption**: one of three.
+   - **Clear or encrypted**: radios choose.
+   - **Encrypted only**: DVM-FNE drops a clear call on this talkgroup before any other site hears it. The radio that sent it hears nothing back. DVM calls this strapping.
+   - **Clear only**: encrypted calls are dropped instead.
+   Which key a radio uses is in the radio, under **Keys** and **Radios**; the FNE only checks whether a call is encrypted.
+4. **Who may talk**: any radio on the list, or only the radios you tick. Filter the list by a radio group and press **Tick all shown** to allow a whole group. Radios that are not on the list go in the box below, by ID.
+5. **Where it goes**: every connected site, only the sites you tick, or every site except them. **Always** sends the call to a site even when no radio there is on the talkgroup. **Preferred** wins when several sites could carry a call. **A different number at a site** renumbers the talkgroup on its way to that site.
+6. **More**: affiliation, which is a trunking idea and carries a red **Trunking** tag on a conventional system.
+7. Save. It works right away.
 
-**Routing rules** decide which sites get it, which radios may talk on it, and whether a site uses a different number for it.
+Tick several talkgroups to turn them on or off, change their encryption, group them or delete them together.
+
+## Groups
+
+Radios, talkgroups and voice keys can be put in groups, and a group can sit inside another. The **Groups** button on each page makes, renames, nests and deletes them; the list can be filtered by a group, which includes everything inside it; and ticking items lets you add them to groups together. Groups live in DVM Manager's own settings, not in DVM's files, so they change nothing on the air.
 
 ## Connect another site
 
@@ -17,9 +28,11 @@
 
 The code carries the link password and key. Treat it like a password.
 
+Bridges, patches and console channels on this machine are sites too, and the list shows them by name.
+
 ## Only let in machines you know
 
-**Who may connect**, then **Only allow listed machines**. Whatever is connected now is listed first, so nothing gets cut off.
+**Who may connect**, then **Only allow listed machines**. Whatever is connected now is listed first, so nothing gets cut off. A bridge, patch or console channel you add later is listed for you.
 
 You can give a machine its own password there. You can also let it fetch voice keys, which a bridge, a patch or a console needs.
 
@@ -28,10 +41,10 @@ You can give a machine its own password there. You can also let it fetch voice k
 1. Ask its owner for the address, port, an ID for your FNE, the password, and the link key.
 2. **Talkgroups and sites**, then **Link to an FNE**, and enter them.
 
-## Direct commands
+## Radio commands
 
-**Controls** has every command DVM's own tools offer: reports, counters, reloads, site control and more. Red ones ask you first.
+**Radios** sends radio check, call alert, inhibit, uninhibit and rekey to one radio or to every radio you tick, at the site where the radio was last heard, and shows the answers under **Recent commands**. This needs DVM programs build 7 on the site (dvmhost passes them on a conventional channel; the released one drops them) and build 8 on the FNE for **Rekey now**.
 
-**Radio check, page and inhibit do nothing on a conventional channel.** DVM accepts them, then drops them before they reach the air. Do not count on inhibit to stop a lost radio. Use **Radios**, **Manage**, **Lost or stolen**, then give the other radios new voice keys.
+Inhibit is for a radio you know is lost or stolen. It stops working until it gets an uninhibit, and its user sees nothing. For a radio you cannot reach, use **Lost or stolen** under **Manage** instead, then give the other radios new voice keys.
 
-The trunking ones are at the bottom. A conventional system does not need them.
+**Controls** has every command DVM's own tools offer, grouped by purpose: reports, counters, reloads, site control and more. Red ones ask you first. Radio ID boxes offer the names from the Radios page. The trunking ones carry a red **Trunking** tag; a conventional system does not need them.

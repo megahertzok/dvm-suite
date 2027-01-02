@@ -69,6 +69,8 @@ To add another one: put it in `PROGRAMS` in `dvmm/jobs.py` and in `dvm-job`, giv
 | `/run/dvm/fne-config.yml` | The working copy in memory. `dvmfne` reads this one. |
 | `/etc/dvm/history` | Last 15 versions of each file |
 | `/var/log/dvm` | DVM logs, and `unidentified.txt` |
+| `/etc/dvm/manager.json` | DVM Manager's own settings: role, groups, the list of bridges, patches and console channels, the rekey queue |
+| `/etc/dvm/bridge-<id>.yml`, `patch-<id>.yml` | One settings file per bridge, patch or console channel. Older installs keep `bridge-config.yml` and `patch-config.yml` for the one they had. |
 | `/etc/dvm/passkeys.json` | Public halves of passkeys |
 | `/etc/dvm-tunnel/token` | The Cloudflare tunnel token, root only |
 | `/var/log/dvm-job` | Install, update, firmware and serial port logs |
@@ -84,6 +86,8 @@ To add another one: put it in `PROGRAMS` in `dvmm/jobs.py` and in `dvm-job`, giv
 | UDP 62031 | Sites logging in to the FNE | Your sites |
 | UDP 64414 | KMF over IP | Nobody outside. Radios reach it over the air. |
 | TCP 9990, 9991 | DVM's own control ports | This machine only |
+| UDP 35001 and up | Console channels' audio between their bridges and DVM Manager | This machine only |
+| UDP 32001, 34001 | A bridge's audio by default; each one you add picks its own | Whatever you send audio from |
 
 ## Rules that must hold
 
@@ -96,7 +100,7 @@ If one is broken, fix it before anything else.
 - Write radio IDs in **decimal only**, and say so: `48207 dec`. Every tool uses decimal for them.
 - The KMF sends **AES-256 keys only**.
 - A radio must be listed, enabled and allowed to rekey.
-- **The radio starts the rekey.** DVM cannot push one.
+- **The radio starts the rekey**, or the KMF does with build 8 and the radio only takes it right after it has sent data or finished a call.
 - Rekeying needs someone to have signed in since the last power-up. Voice does not.
 - For IP, the radio's address must match the one under Radios. The FNE refuses it otherwise.
 - Only one program may use the board's serial port at a time.
@@ -116,14 +120,16 @@ If one is broken, fix it before anything else.
 | Temporary key rejected | UKEK in the radio is from an older load sheet | Compare the key ID in the radio with the load sheet |
 | Temporary key accepted, then the voice key answers `status = $06 (FAILED_TO_DECRYPT)` | A DVM build without fix 4 below | `/opt/dvm/bin/commit` ends in less than `-4` |
 | `Error opening EKC: expected <`, then `no UKEK found` | A key file saved by a DVM Manager older than 2027-01-01 | Update, then change any key to save it again |
-| Radio check, page or inhibit does nothing | DVM never sends them on a conventional channel | Nothing to fix |
+| Radio check, call alert or inhibit does nothing | The site runs DVM programs older than build 7 | `/opt/dvm/bin/commit` on the site ends in less than `-7`; Recent commands on the Radios page shows Sent but no Answered |
+| Rekey now does nothing | The FNE runs DVM programs older than build 8, or the radio is idle | `KMF-initiated rekey` missing from the FNE log; or queue it with Rekey when heard |
+| The console hears nothing | Its bridge is stopped, or the page is not at an https address | Dispatch shows bridge stopped; the browser refuses the microphone on http |
 | Radio says "reg failed", and the log repeats registration ACCEPT | A DVM build without fixes 2 and 3 below | Help, Check deployment shows the DVM build red |
 | Rekeying stopped after a power cut | Nobody signed in | Overview shows Keys locked |
 | Site will not link | UDP 62031 is blocked, or an old join code | The site's log |
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
 
-## Eight DVM bugs it works around
+## Ten DVM bugs and gaps it works around
 
 All are in release 2026-11-28. The patches are in `fixes/`. When one changes, follow *Shipping a new build* below.
 
@@ -133,8 +139,12 @@ All are in release 2026-11-28. The patches are in `fixes/`. When one changes, fo
 4. **The rekey after a warm start wraps voice keys with the temporary key.** The temporary key is a TEK. An APX accepts the warm start, then answers the rekey with Failed to Decrypt. `fixes/4-rekey-key-wrap.patch` wraps them with the UKEK, and keeps the temporary key for the outer encryption and the MAC. It also accepts the radio's answer under the temporary key. DVM's own unit test expects the old behavior (`rekey->getKId() == temporaryKId`). `tests/test_hat.py` runs the whole exchange.
 5. **Lost blocks end a rekey.** A key message is 7 blocks. When a radio misses some, it answers with a list (response class 2, type 0, and a block of 64 flags: the low bit of the first octet is block 0, and a clear bit is missing). DVM ignores the list, sends the whole packet twice and gives up. At 0.5% bit errors a 7-block packet is lost about 4 times in 5, so that rarely works. The other way, DVM asks for a resend as class 2, type 1 with no list, and an APX waits about 9 seconds before it answers that. The KMF meanwhile gives up after 10 seconds. `fixes/5-resend-lost-blocks.patch` sends just the missing blocks (full message flag clear) up to 4 times, falls back to the whole packet if the radio names the same blocks three times running, asks for its own missing blocks with the standard list and merges them, and raises the KMF wait to 30 seconds. `tests/test_hat.py` covers all of it. Whether an APX keeps its good blocks between resends has not been seen on a real radio yet.
 6. **The changeover never goes on the air.** An APX acknowledges the rekey under the temporary key. The FNE erases that key as soon as the acknowledgment is good, then tries to encrypt the Changeover with it: `unable to encrypt outer KMM, KEK not found`. The log still shows CHANGEOVER_CMD. The radio has its keys and works, but is never told the rekey is over. As released, DVM refuses that acknowledgment, so this only shows with fix 4. `fixes/6-changeover-key.patch` encrypts it with the voice key that signs it. `tests/test_hat.py` reads it off the air.
-7. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
-8. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
+7. **Radio commands never reach the air on a conventional channel.** `ControlSignaling.cpp` in dvmhost gates TSDUs in two places, RF and network, and both only let through what a trunking control channel uses. Radio check, call alert, inhibit, uninhibit, status and messages are accepted by the REST API, logged, and dropped. `fixes/7-conventional-radio-commands.patch` lets IOSP_EXT_FNCT, ISP_STS_Q_RSP, IOSP_STS_UPDT and IOSP_MSG_UPDT through on RF, and FNE-originated EXT_FNCT, CALL_ALRT, RAD_MON, STS_Q, STS_UPDT and MSG_UPDT through from the network, on a conventional channel. The radio's answers are TSDUs on the air; dvmhost's activity log has them but its main log only with verbose on, as `(RF) P25, TSDU ..., IOSP_EXT_FNCT ... op = $80, arg = ..., tgt = <rid>`, which `dvmm/events.py` reads. `tests/test_hat.py` sends each one and reads it off the air.
+8. **The KMF never starts a rekey.** DVM only answers a radio's request. `fixes/8-kmf-starts-rekey.patch` adds `PUT /p25/kmf/rekey {dstId, peerId}` to the FNE REST API, which sends a clear Warm-Start to the radio through that peer, and logs `KMF-initiated rekey, RSI = <rid>, peer = <peer>`. The rest of the exchange is DVM's own. DVM Manager uses it for **Rekey now** and for **Rekey when heard** (`dvmm/fleet.py`): Motorola's Secure Communications guide says a conventional radio takes a rekey only right after it sends data or ends an inbound call, once per 10 minutes, so the page queues one and fires it on the next call end, data packet or command answer from that radio, and queues one by itself when a radio logs Unable to Decrypt.
+9. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
+10. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
+
+Not worked around, because it would need a new key file format and KMF: two keysets per CKR, a Key Loss Key, and group rekeys. DVM's EKC holds one keyset.
 
 ## Seen working on real hardware
 
@@ -145,6 +155,8 @@ All are in release 2026-11-28. The patches are in `fixes/`. When one changes, fo
 ## Not proven yet
 
 - A real radio answering the changeover. Build 6 is the first that sends it.
+- Radio check, call alert, inhibit and a KMF-started rekey on a real APX. Build 7 and 8 are the first that send them; the pretend board answers them all.
+- The dispatch console with a real radio. The bench test talks from one console channel to another through the FNE.
 - V.24 stations, and rekeying through one.
 
 If a person gets one of these working, ask them to write it down here.
@@ -155,7 +167,11 @@ If a person gets one of these working, ask them to write it down here.
 |---|---|
 | `dvm_manager.py` | Web server, sessions, access tokens, request routing |
 | `dvmm/app.py` | Setup, channel, keys, radios, talkgroups, files, backup |
-| `dvmm/more.py` | Installs, linked machines, bridge, patch, calibration, feeds, deployment check |
+| `dvmm/more.py` | Installs, linked machines, calibration, feeds, deployment check |
+| `dvmm/instances.py` | Every bridge, patch and console channel: its settings file, its process, its peer ID, and adopting the single ones of older versions |
+| `dvmm/console.py` | The dispatch console: PCM between the console bridges and the browsers, over a small WebSocket server |
+| `dvmm/fleet.py` | Radio commands, rekey when heard, bulk actions, sites, what is trunking-only, settings categories |
+| `dvmm/groups.py` | Nested groups of radios, talkgroups and keys, kept in `manager.json` |
 | `dvmm/hub.py` | DVM Center, and the line a joined machine keeps open to it |
 | `dvmm/control.py` | Every DVM command, as a table |
 | `dvmm/cal.py` | DVM's calibration mode, and the sweep that finds the receive offset |

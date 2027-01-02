@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """DVM Manager: web interface for dvmhost, dvmfne and its KMF."""
-import argparse, base64, datetime, hashlib, hmac, http.cookies, http.server, ipaddress, json, os, re, secrets, signal, socket, ssl, sys, threading, time, traceback
+import argparse, base64, datetime, hashlib, hmac, http.cookies, http.server, ipaddress, json, os, re, secrets, signal, socket, ssl, sys, threading, time, traceback, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dvmm import control                     # noqa: E402
+from dvmm import console, control            # noqa: E402
 from dvmm.app import App, UserError          # noqa: E402
 from dvmm.hub import Agent, Hub              # noqa: E402
 from dvmm.passkeys import Refused            # noqa: E402
@@ -16,7 +16,7 @@ FONTS = os.path.join(os.path.dirname(STATIC), 'fonts')
 # Never at the public address, here or on a machine behind it: whatever asks for the
 # password, and whatever shows or takes a key, a password or a join code.
 LOCAL_ONLY = {'claim', 'login', 'hub/enable', 'link/join', 'link/trust', 'tokens/add', 'radios/new', 'radios/newkek', 'radios/sheet', 'keys/reveal', 'keys/export', 'keys/import', 'keys/add',
-              'backup', 'restore', 'password', 'files/get', 'files/save', 'files/version', 'network/join', 'network/remote', 'remote/save', 'remote/off', 'passkeys/link', 'hub/invite', 'peers/save', 'upstream/save'}
+              'backup', 'restore', 'password', 'keys/bulk', 'files/get', 'files/save', 'files/version', 'network/join', 'network/remote', 'remote/save', 'remote/off', 'passkeys/link', 'hub/invite', 'peers/save', 'upstream/save'}
 
 
 def hash_pw(pw, salt=None):
@@ -68,6 +68,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, open(os.path.join(FONTS, f[1]), 'rb').read(), 'font/woff2')
         if path == '/' or re.fullmatch(r'/n/[0-9a-f]{12}/', path):
             return self.reply(200, open(STATIC, 'rb').read(), 'text/html; charset=utf-8')
+        if path == '/ws/console':
+            return self.websocket()
         if self.public:
             return self.reply(404, {'error': 'Not found'})
         m = re.fullmatch(r'/get/([A-Za-z0-9._-]{20,600})', path)
@@ -77,6 +79,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith('/api/') and self.headers.get('Authorization'):
             return self.serve(path, {})      # reports are easy to read with a token
         self.reply(404, {'error': 'Not found'})
+
+    def websocket(self):
+        """The dispatch console's audio. Same sign-in as the rest, and only from our own page."""
+        h = self.headers
+        origin = urllib.parse.urlsplit(h.get('Origin') or '').hostname or ''
+        if (h.get('Upgrade') or '').lower() != 'websocket' or not h.get('Sec-WebSocket-Key') or origin != (h.get('Host') or '').split(':')[0].lower():
+            return self.reply(400, {'error': 'Bad request.'})
+        sid = CORE.valid(self.cookie(), self.public)
+        if not sid:
+            return self.reply(401, {'error': 'Sign in first.'})
+        self.send_response(101)
+        for k, v in (('Upgrade', 'websocket'), ('Connection', 'Upgrade'), ('Sec-WebSocket-Accept', console.WebSocket.accept_key(h['Sec-WebSocket-Key']))):
+            self.send_header(k, v)
+        self.end_headers()
+        self.close_connection = True
+        CORE.app.console.serve(console.WebSocket(self.connection, self.rfile), 'passkey' if self.public else 'browser')
 
     def ours(self):
         """The tunnel only carries the one address that was set up."""
@@ -294,19 +312,25 @@ class Core:
             'setup': lambda: a.setup(d), 'channel': a.channel, 'channel/save': lambda: a.set_channel(d),
             'keys': lambda: dict(keys=a.keys_list()), 'keys/add': lambda: a.key_add(d),
             'keys/delete': lambda: a.key_delete(d['kind'], int(d['index']), d['kcv']), 'radios': lambda: dict(radios=a.radios_list(), keys=a.keys_list()),
-            'radios/save': lambda: a.radio_save(d), 'radios/delete': lambda: a.radio_delete(int(d['rid'])), 'radios/retire': lambda: a.radio_retire(int(d['rid'])), 'radios/command': lambda: a.radio_cmd(d),
+            'radios/save': lambda: a.radio_save(d), 'radios/delete': lambda: a.radio_delete(int(d['rid'])), 'radios/retire': lambda: a.radio_retire(int(d['rid'])), 'radios/command': lambda: a.radio_command(d),
+            'radios/bulk': lambda: a.radio_bulk(d), 'tg/bulk': lambda: a.tg_bulk(d), 'commands': lambda: dict(sent=list(a.events.commands), fne=a.command_results(), pending=a.retry_view()),
+            'groups': a.groups.all, 'groups/save': lambda: a.groups.save(d), 'groups/delete': lambda: a.groups.delete(d['kind'], str(d['id'])),
+            'groups/assign': lambda: a.groups.assign(d['kind'], d['items'], d.get('add') or [], d.get('remove') or []), 'sites': lambda: dict(sites=a.sites()),
             'network': a.network, 'network/kmf': lambda: a.set_kmf(d), 'network/join': lambda: dict(code=a.make_join(d.get('address'))),
             'network/remote': lambda: a.go_remote(d.get('code') or ''), 'tg/save': lambda: a.tg_save(d), 'tg/delete': lambda: a.tg_delete(d),
-            'settings': lambda: dict(items=a.settings_form(d['which'])), 'settings/save': lambda: a.settings_save(d['which'], d['changes']),
+            'settings': lambda: dict(items=a.settings_form(d['which']), programs=a.programs()), 'settings/save': lambda: a.settings_save(d['which'], d['changes']),
             'files': lambda: dict(files=a.file_names()), 'files/get': lambda: a.file_get(d['name']), 'files/save': lambda: a.file_save(d['name'], d['text']),
             'files/version': lambda: dict(text=a.file_version(d['name'], d['version'])), 'service': lambda: a._try_service(d['which'], d['action']),
             'board': a.board_identify, 'suite': lambda: a.set_suite(d.get('url')),
             'host/debug': lambda: a.host_debug(bool(d.get('on'))),
             'help': a.guides, 'report': a.report, 'system': a.system_info, 'install': lambda: a.install(d), 'job': lambda: a.jobs.status(d['job']), 'job/start': lambda: a.job(d['job'] if d['job'] in ('uart', 'reboot', 'check', 'manager') else 'none'),
             'updates': a.updates, 'strip': a.status_strip, 'firmware': lambda: a.firmware_job(d),
-            'control': lambda: dict(commands=control.catalog(a.roles())), 'control/run': lambda: a.control_run(d.get('id'), d.get('values')), 'unknown': a.unknown,
+            'control': a.controls_catalog, 'control/run': lambda: a.control_run(d.get('id'), d.get('values')), 'unknown': a.unknown,
             'peers': a.peers_get, 'peers/save': lambda: a.peer_save(d), 'peers/delete': lambda: a.peer_delete(int(d['peerId'])), 'peers/only': lambda: a.peer_only(bool(d.get('on'))), 'upstream/save': lambda: a.upstream_save(d),
-            'extra': lambda: a.extra_get(d['which']), 'extra/save': lambda: a.extra_save(d['which'], d),
+            'audio': lambda: dict(instances=[i for i in a.instances.list() if i['kind'] != 'console'], devices=a.audio_devices(), installed=a.jobs.installed(), fne='fne' in a.roles()),
+            'audio/save': lambda: a.instances.save(d) if d.get('kind') in ('bridge', 'patch') else None, 'audio/delete': lambda: a.instances.delete(str(d['id'])),
+            'audio/service': lambda: a.instances.act(str(d['id']), d['action']),
+            'console': a.console.view, 'console/save': lambda: a.console.save(d), 'console/channel': lambda: a.console.channel_save(d), 'console/channel/delete': lambda: a.console.channel_delete(str(d['id'])),
             'cal/start': lambda: a.cal_start(d.get('freq')), 'cal/sweep': lambda: a.cal_sweep(bool(d.get('stop'))), 'cal/tx': lambda: a.cal_tx(d.get('on'), d.get('offset')), 'cal/keep': lambda: a.cal_keep(d), 'cal/poll': a.cal_poll, 'cal/send': lambda: a.cal_send(str(d.get('keys', ''))), 'cal/stop': a.cal_stop,
             'feeds': a.feeds_get, 'feeds/save': lambda: a.feeds_save(d), 'tokens/delete': lambda: a.token_delete(d['id']),
             'hub': self.hub.list, 'hub/invite': lambda: self.invite(d), 'hub/remove': lambda: self.hub.remove(d['id']),
@@ -318,7 +342,7 @@ class Core:
             'hub/enable': lambda: self.hub_enable(bool(d.get('on'))), 'link/join': lambda: self.join(d.get('code') or ''), 'tokens/add': lambda: a.token_add(d),
             'radios/new': lambda: a.radio_new(d), 'radios/newkek': lambda: a.radio_newkek(int(d['rid'])), 'radios/sheet': lambda: a.load_sheet(int(d['rid'])),
             'keys/reveal': lambda: dict(key=a.key_get(d['kind'], d['index'])), 'keys/export': lambda: dict(file=base64.b64encode(a.key_export(d.get('filePassword'))).decode()),
-            'keys/import': lambda: dict(count=a.key_import(b64('file'), d.get('filePassword') or '')), 'backup': lambda: dict(file=base64.b64encode(a.backup()).decode()),
+            'keys/import': lambda: dict(count=a.key_import(b64('file'), d.get('filePassword') or '')), 'keys/bulk': lambda: a.key_bulk(d), 'backup': lambda: dict(file=base64.b64encode(a.backup()).decode()),
             'restore': lambda: a.restore(b64('file'), [p for p in ('host', 'fne') if p in d['parts']], d.get('filePassword') or ''), 'password': lambda: self.change_pw(d, sid),
         }
         name = path[5:] if path.startswith('/api/') else ''
@@ -447,7 +471,7 @@ def main():
     def bye(*_):
         if app.cal:
             app.cal.stop()
-        app.services.stop_all(); os._exit(0)
+        app.instances.stop_all(); app.services.stop_all(); os._exit(0)
     signal.signal(signal.SIGTERM, bye); signal.signal(signal.SIGINT, bye)
     print('DVM Manager on port %d' % o.port, flush=True)
     srv.serve_forever()

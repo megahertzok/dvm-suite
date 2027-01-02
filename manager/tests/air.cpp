@@ -8,6 +8,8 @@
 //   air ack RID NAC SEQ KEY KID MSG MN FORKID STATUS   prints the radio's answer, encrypted with KEY
 //   air switched RID NAC SEQ KEY KID MN   the radio's answer to the switch
 //   air ehello RID NAC SEQ KEY KID   a rekey request from a radio that has a voice key
+//   air tsdu HEX              says what a transmitted signaling frame (TSDU) is
+//   air tsack RID NAC FUNC    a radio answering a command: FUNC 128 = check ack, 255 = inhibit ack, 254 = uninhibit ack
 //   air blocks HEX           lists a packet's header and the blocks that can be read
 //   air spoil HEX LIST       wrecks blocks, as a weak signal does
 //   air part HEX LIST        keeps only these blocks, as a radio sends them again
@@ -39,6 +41,9 @@
 #include "common/p25/kmm/KMMChangeover.h"
 #include "common/p25/kmm/KMMWarmStartCommand.h"
 #include "common/p25/Crypto.h"
+#include "common/p25/lc/tsbk/TSBKFactory.h"
+#include "common/p25/lc/tsbk/IOSP_EXT_FNCT.h"
+#include "common/p25/lc/tsbk/IOSP_CALL_ALRT.h"
 using namespace p25; using namespace p25::defines; using namespace p25::data;
 static void unhex(const char* s, uint8_t* o, uint32_t n) { for (uint32_t i = 0; i < n; i++) { unsigned b = 0; sscanf(s + 2 * i, "%2x", &b); o[i] = b; } }
 static void print(DataHeader& h, bool es, const uint8_t* u, uint32_t nac) {
@@ -71,6 +76,20 @@ static std::set<uint32_t> list(const char* s) { std::set<uint32_t> r; while (*s)
 int main(int c, char** v) {
   ::LogInitialise("", "", 0, 0);
   const uint32_t NAC = 0x293;
+  if (c == 3 && !strcmp(v[1], "tsdu")) {
+    uint8_t in[200] = {0}; uint32_t len = strlen(v[2]) / 2; if (len > 190) return 2; unhex(v[2], in, len);
+    std::unique_ptr<lc::TSBK> t = lc::tsbk::TSBKFactory::createTSBK(in); if (!t) { printf("not a tsdu\n"); return 1; }
+    printf("lco=%02x mfid=%02x src=%u dst=%u", t->getLCO(), t->getMFId(), t->getSrcId(), t->getDstId());
+    if (t->getLCO() == TSBKO::IOSP_EXT_FNCT) printf(" func=%u", ((lc::tsbk::IOSP_EXT_FNCT*)t.get())->getExtendedFunction());
+    printf("\n"); return 0;
+  }
+  if (c == 5 && !strcmp(v[1], "tsack")) {
+    lc::tsbk::IOSP_EXT_FNCT t; t.setExtendedFunction(atoi(v[4])); t.setSrcId(WUID_FNE); t.setDstId(atoi(v[2])); t.setLastBlock(true);
+    uint8_t f[P25_TSDU_FRAME_LENGTH_BYTES] = {0}; Sync::addP25Sync(f); NID nid(atoi(v[3])); nid.encode(f, DUID::TSDU); t.encode(f);
+    P25Utils::addStatusBits(f, P25_TSDU_FRAME_LENGTH_BITS, false, false); P25Utils::setStatusBitsStartIdle(f);
+    for (uint32_t i = 0; i < P25_TSDU_FRAME_LENGTH_BYTES; i++) printf("%02x", f[i]);
+    printf("\n"); return 0;
+  }
   if (c == 3 && !strcmp(v[1], "blocks")) {
     Blocks b = split(v[2]); if (b.empty()) return 1; DataHeader h; h.decode(b[0].data()); printf("fmt=%02x sap=%02x full=%d n=%u count=%u good=", h.getFormat(), h.getSAP(), h.getFullMessage(), h.getNs(), h.getBlocksToFollow());
     bool any = false; for (uint32_t i = 1; i < b.size(); i++) { DataBlock d; if (d.decode(b[i].data(), h)) { printf("%s%u", any ? "," : "", d.getSerialNo()); any = true; } }

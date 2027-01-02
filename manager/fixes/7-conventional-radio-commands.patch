@@ -1,0 +1,44 @@
+--- a/src/host/p25/packet/ControlSignaling.cpp
++++ b/src/host/p25/packet/ControlSignaling.cpp
+@@ -226,9 +226,15 @@
+ 
+         // check if control signaling is enabled and if the TSBK is not one of the allowed exceptions
+         // if control signaling is disabled and the TSBK is not an allowed exception, ignore it
++        // P25 conventional carries signaling as TSDUs too: a radio answers a radio check, an inhibit,
++        // a status query or a message with one of these
+         if (!m_p25->m_enableControl && 
+             tsbk->getLCO() != TSBKO::IOSP_CALL_ALRT &&
+             tsbk->getLCO() != TSBKO::IOSP_ACK_RSP &&
++            tsbk->getLCO() != TSBKO::IOSP_EXT_FNCT &&
++            tsbk->getLCO() != TSBKO::ISP_STS_Q_RSP &&
++            tsbk->getLCO() != TSBKO::IOSP_STS_UPDT &&
++            tsbk->getLCO() != TSBKO::IOSP_MSG_UPDT &&
+             tsbk->getLCO() != TSBKO::ISP_EMERG_ALRM_REQ &&
+             tsbk->getLCO() != TSBKO::ISP_CAN_SRV_REQ) {
+             m_p25->m_rfState = prevRfState;
+@@ -1039,7 +1045,24 @@
+                     const bool callAlert = inbound && tsbk->getLCO() == TSBKO::IOSP_CALL_ALRT;
+                     const bool emergencyAlarm = inbound && tsbk->getLCO() == TSBKO::ISP_EMERG_ALRM_REQ;
+                     const bool emergencyCancel = inbound && tsbk->getLCO() == TSBKO::ISP_CAN_SRV_REQ && tsbk->getService() == TSBKO::ISP_EMERG_ALRM_REQ;
+-                    if (!ack && !callAlert && !emergencyAlarm && !emergencyCancel) {
++                    // a command the FNE sends on purpose: radio check, inhibit, call alert, status, message
++                    // or radio monitor. A conventional channel carries these the same way.
++                    bool command = false;
++                    if (!inbound) {
++                        switch (tsbk->getLCO()) {
++                        case TSBKO::IOSP_EXT_FNCT:
++                        case TSBKO::IOSP_CALL_ALRT:
++                        case TSBKO::IOSP_RAD_MON:
++                        case TSBKO::IOSP_STS_Q:
++                        case TSBKO::IOSP_STS_UPDT:
++                        case TSBKO::IOSP_MSG_UPDT:
++                            command = true;
++                            break;
++                        default:
++                            break;
++                        }
++                    }
++                    if (!ack && !callAlert && !emergencyAlarm && !emergencyCancel && !command) {
+                         return false;
+                     }
+                 }

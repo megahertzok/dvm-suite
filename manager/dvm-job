@@ -4,7 +4,7 @@
 set -euo pipefail
 DVM_REPO=https://github.com/DVMProject/dvmhost
 DVM_COMMIT=a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c   # release 2026-11-28
-FIXES=6   # raise this when fixes/ changes, here and in dvmm/jobs.py
+FIXES=8   # raise this when fixes/ changes, here and in dvmm/jobs.py
 HERE=$(cd "$(dirname "$0")" && pwd)
 ALL='dvmfne dvmhost dvmbridge dvmpatch'
 JOB=${1:-}; BIN=/opt/dvm/bin; WORK=/var/lib/dvm-build
@@ -21,17 +21,33 @@ step() { STEP=$((STEP + 1)); say "[$STEP/$STEPS] $*"; }
 download() {
   [ -f "$HERE/programs.json" ] || { echo "No ready-made programs came with this version."; return 1; }
   python3 -I - "$HERE/programs.json" "$DVM_COMMIT-$FIXES" "$(uname -m)" "$1" <<'PY'
-import hashlib, io, json, os, subprocess, sys, tarfile, urllib.request
+import hashlib, io, json, os, socket, subprocess, sys, tarfile, time, urllib.request
 have, build, machine, out = json.load(open(sys.argv[1])), *sys.argv[2:]
 def no(why): print(why); sys.exit(1)
 f = (have.get('files') or {}).get({'aarch64': 'arm64', 'x86_64': 'amd64'}.get(machine))
 if have.get('build') != build or not f: no('GitHub has no ready-made programs for this version and a %s machine.' % machine)
 if not f['url'].startswith('https://github.com/'): no('That download is not on GitHub.')
+# IPv4 first. A Pi with an IPv6 address that goes nowhere otherwise waits a full minute on each GitHub host.
+_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda *a, **k: sorted(_gai(*a, **k), key=lambda x: x[0] != socket.AF_INET)
 print('Downloading %.1f MB' % (f['size'] / 1e6), flush=True)
-try:
-    data = urllib.request.urlopen(f['url'], timeout=60).read(f['size'] + 1)
-except OSError as e:
-    no('GitHub did not answer: %s' % e)
+data, t0 = b'', time.time()
+for attempt in (1, 2):
+    try:
+        r = urllib.request.urlopen(f['url'], timeout=20)
+        print('GitHub answered after %.1f s' % (time.time() - t0), flush=True)
+        parts, got, shown = [], 0, 0
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk: break
+            parts.append(chunk); got += len(chunk)
+            if got > f['size']: no('The download is bigger than it should be, so it was thrown away.')
+            if got - shown >= 1000000 or got == f['size']:
+                print('%.1f of %.1f MB, %.0f s' % (got / 1e6, f['size'] / 1e6, time.time() - t0), flush=True); shown = got
+        data = b''.join(parts); break
+    except OSError as e:
+        if attempt == 2: no('GitHub did not answer: %s' % e)
+        print('GitHub did not answer (%s). Trying once more.' % e, flush=True); time.sleep(3)
 if hashlib.sha256(data).hexdigest() != f['sha256']: no('The download does not match its fingerprint, so it was thrown away.')
 print('The fingerprint matches.')
 with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as t:

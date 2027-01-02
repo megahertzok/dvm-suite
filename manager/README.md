@@ -1,6 +1,6 @@
 # DVM Manager
 
-A web page that installs, sets up and troubleshoots a [DVMProject](https://github.com/DVMProject) radio system. Install it first. Then pick what the machine should do, and it installs that: DVM-FNE, DVM-Host, DVM-EKC (key management), DVM-Bridge or DVM-Patch. Any machine can also be promoted to **DVM Center**, which manages the others.
+A web page that installs, sets up and troubleshoots a [DVMProject](https://github.com/DVMProject) radio system. Install it first. Then pick what the machine should do, and it installs that: DVM-FNE, DVM-Host, DVM-EKC (key management), DVM-Bridge or DVM-Patch, with as many bridges and patches as you like. It has a dispatch console in the browser, radio commands by name, nested groups of radios, talkgroups and keys, and bulk actions on all three. Any machine can also be promoted to **DVM Center**, which manages the others.
 
 Built on DVMProject's work, but separate from it and unofficial. See [CREDITS.md](../CREDITS.md).
 
@@ -32,7 +32,7 @@ It prints an address and a setup code. Open the address and follow the page. Ful
 | [When something is wrong](guides/07-troubleshoot.md) | Reading Overview, logs, and unidentified messages |
 | [V.24](guides/08-v24.md) | Quantar and GTR |
 | [Several machines](guides/09-suite.md) | DVM Center, adding machines, moving the FNE |
-| [Bridge and patch](guides/10-bridge-patch.md) | Analog audio, and linking talkgroups |
+| [Bridges, patches and dispatch](guides/10-bridge-patch.md) | Analog audio, linking talkgroups, and the console in the browser |
 | [Talkgroups and sites](guides/11-network.md) | Talkgroups, sites, other networks, direct commands |
 | [Integrations](guides/12-integrations.md) | MQTT, syslog and the API |
 | [Updates](guides/16-updates.md) | The page, the DVM programs and the hat firmware |

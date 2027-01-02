@@ -7,7 +7,6 @@
 
 ## Not built yet
 
-- A dispatch console in the browser.
 - Listening with an SDR and naming what it hears.
 - DVM-EKC on a machine of its own. DVM builds its KMF into the FNE, so they live together for now.
 - Installing other DVMProject software, such as its dispatch console. **Applications**, **Works with** says how each one connects.
@@ -16,9 +15,11 @@
 
 ## DVM's own limits
 
-- The KMF cannot push a rekey. The radio has to ask.
 - The KMF only sends AES-256 keys.
-- Radio check, page and inhibit are never sent on a conventional channel.
+- One keyset per key. Motorola radios can hold two per CKR and switch between them; DVM's key file and KMF know nothing of a second one, so a changeover here only means start using what you just got.
+- No Key Loss Key and no group rekey: every radio is rekeyed on its own, under its own UKEK.
+- The released DVM never sends radio check, page or inhibit on a conventional channel, and its KMF never starts a rekey. DVM programs builds 7 and 8 from DVM Manager do both.
+- The console in the browser is for conventional talkgroups on this machine's FNE. It is not a trunking console.
 
 ## Getting help with DVM itself
 

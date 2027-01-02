@@ -45,6 +45,57 @@ def api(path, port=18601, pre='/api/', tok=None, **d):
         return dict(json.loads(e.read()), code=e.code)
 
 
+class WS:
+    """The least WebSocket client that works: masked frames out, plain frames in."""
+    def __init__(self, sock):
+        self.s = sock
+
+    def send(self, data):
+        op = 1 if isinstance(data, str) else 2
+        data = data.encode() if isinstance(data, str) else data
+        n, mask = len(data), os.urandom(4)
+        head = bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else b'\xfe' + n.to_bytes(2, 'big'))
+        self.s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self):
+        h = self._r(2); op, n = h[0] & 15, h[1] & 127
+        if n == 126:
+            n = int.from_bytes(self._r(2), 'big')
+        return op, self._r(n)
+
+    def _r(self, n):
+        b = b''
+        while len(b) < n:
+            c = self.s.recv(n - len(b))
+            if not c:
+                raise ConnectionError
+            b += c
+        return b
+
+    def close(self):
+        self.s.close()
+
+
+def wsock(port, path, cookie=None, origin=None):
+    """Open a WebSocket with the signed-in cookie, or return None when the server says no."""
+    if cookie is None:
+        cookie = '; '.join('%s=%s' % (c.name, c.value) for c in jar if c.name == 'dvm')
+    raw = socket.create_connection(('127.0.0.1', port), timeout=30)
+    s = CTX.wrap_socket(raw, server_hostname='127.0.0.1')
+    key = base64.b64encode(os.urandom(16)).decode()
+    s.sendall(('GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nOrigin: %s\r\nCookie: %s\r\n\r\n'
+               % (path, port, key, origin or 'https://127.0.0.1:%d' % port, cookie)).encode())
+    head = b''
+    while b'\r\n\r\n' not in head:
+        c = s.recv(1)
+        if not c:
+            break
+        head += c
+    if not head.startswith(b'HTTP/1.1 101'):
+        s.close(); return None
+    return WS(s)
+
+
 def until(fn, secs=30):
     end = time.time() + secs
     while time.time() < end:
@@ -190,23 +241,70 @@ try:
     ok('bad values refused', 'not valid' in api('control/run', pre=N, id='p25-check', values=dict(dstId='1; x'))['error'])
     api('channel/save', pre=N, mode='bench', tx=441.0, nac='293', nomodem=True)
 
-    # ---- bridge and patch, sharing keys with the FNE
-    ok('not installed yet', 'Install it first' in api('extra/save', pre=N, which='patch')['error'])
+    # ---- bridges and patches: as many as you like, sharing keys with the FNE
+    ok('not installed yet', 'Install' in api('audio/save', pre=N, kind='patch', mode='p25', sourceTGID=1, destinationTGID=2)['error'])
     api('install', pre=N, want=['bridge', 'patch']); until(lambda: api('job', pre=N, job='install')['ok'])
     api('keys/add', pre=N, kind='TEK', name='V', kid=0x1A, sln=1)
-    r = api('extra/save', pre=N, which='patch', mode='p25', sourceTGID=1, destinationTGID=2, twoWay=True, srcKey='1A'); ok('patch on', r == {}, r)
-    r = api('extra/save', pre=N, which='bridge', mode='p25', tg=1, source=9001, audio='udp'); ok('bridge on', r == {}, r)
+    ok('a key the FNE does not have is refused', 'not in the key file' in api('audio/save', pre=N, kind='patch', mode='p25', sourceTGID=1, destinationTGID=2, srcKey='2B')['error'])
+    r = api('audio/save', pre=N, kind='patch', mode='p25', sourceTGID=1, destinationTGID=2, twoWay=True, srcKey='1A'); ok('patch on', 'id' in r, r); p1 = r['id']
+    r = api('audio/save', pre=N, kind='patch', mode='p25', sourceTGID=3, destinationTGID=4, name='Second'); ok('a second patch', 'id' in r, r); p2 = r['id']
+    r = api('audio/save', pre=N, kind='bridge', mode='p25', tg=1, source=9001, audio='udp', recvPort=32001); ok('bridge on', 'id' in r, r)
+    ok('two bridges cannot listen on one port', 'already receives' in api('audio/save', pre=N, kind='bridge', mode='p25', tg=2, source=9002, audio='udp', recvPort=32001)['error'])
+    r = api('audio/save', pre=N, kind='bridge', mode='p25', tg=2, source=9002, audio='udp', recvPort=32003, sendPort=34003); ok('a second bridge', 'id' in r, r); b2 = r['id']
+    A = api('audio', pre=N)['instances']
+    ok('four of them, each with its own peer ID', len(A) == 4 and len({i['peer'] for i in A}) == 4 and A[0]['name'] == 'Patch 1 to 2' and A[1]['name'] == 'Second' and A[2]['name'] == 'Bridge on talkgroup 1', A)
     ids = lambda: {p['peerId'] for p in api('network', pre=N)['peers'] if p['connected']}
-    ok('site, bridge and patch are all logged in', until(lambda: ids() == {100001, 100901, 100902}), ids())
+    want = {100001} | {i['peer'] for i in A}
+    ok('site, bridges and patches are all logged in', until(lambda: ids() == want), ids())
     lg = until(lambda: [x['text'] for x in api('log', pre=N, src='patch')['rows'] if 'Key ID' in x['text']]); ok('patch reads the key ID as hex', lg and '001A' in ' '.join(lg), lg)
-    ok('patch talkgroups must differ', 'different' in api('extra/save', pre=N, which='patch', mode='p25', sourceTGID=1, destinationTGID=1)['error'])
+    ok('patch talkgroups must differ', 'different' in api('audio/save', pre=N, kind='patch', mode='p25', sourceTGID=1, destinationTGID=1)['error'])
+    ok('stop one', api('audio/service', pre=N, id=p2, action='stop') == {} and until(lambda: ids() == want - {A[1]['peer']}), ids())
+    ok('start it again', api('audio/service', pre=N, id=p2, action='start') == {} and until(lambda: ids() == want), ids())
+    ok('remove one', api('audio/delete', pre=N, id=b2) == {} and until(lambda: ids() == want - {A[3]['peer']}), ids())
+    want -= {A[3]['peer']}
+    ok('the overview counts them', api('overview', pre=N)['services']['patch']['state'] == '2 of 2 running', api('overview', pre=N)['services'])
     ok('only listed machines', api('peers/only', pre=N, on=True) == {})
-    ok('nothing got cut off', until(lambda: ids() == {100001, 100901, 100902}), ids())
+    ok('nothing got cut off', until(lambda: ids() == want), ids())
     ok('cannot cut off this machine itself', 'its own radio side' in api('peers/delete', pre=N, peerId=100001)['error'])
+
+    # ---- the dispatch console: a bridge per channel, audio over a WebSocket
+    ok('console needs a radio ID first', 'radio ID first' in api('console/channel', pre=N, tg=1)['error'])
+    ok('console settings', api('console/save', pre=N, srcId=9100, name='Desk') == {})
+    r = api('console/channel', pre=N, tg=1, name='Ops'); ok('console channel', 'id' in r, r)
+    r2 = api('console/channel', pre=N, tg=1, name='Ops again'); ok('a second channel on the same talkgroup hears the first', 'id' in r2, r2)
+    v = api('console', pre=N); ok('console lists them', v['srcId'] == 9100 and [c['tg'] for c in v['channels']] == [1, 1] and all(c['running'] for c in v['channels']), v)
+    ok('their bridges logged in', until(lambda: len(ids()) == len(want) + 2), ids())
+    ok('it is not among the bridges on the Audio page', all(i['kind'] != 'console' for i in api('audio', pre=N)['instances']))
+    keep = list(jar); api('login', port=18602, password='pi password 1')      # the socket is opened at the machine itself
+    ws = wsock(18602, '/ws/console')
+    first = json.loads(ws.recv()[1]); ok('the browser gets the channel list', first['ev'] == 'channels' and first['channels'][0]['name'] == 'Ops', first)
+    ok('a stranger gets no socket', wsock(18602, '/ws/console', cookie='dvm=nope') is None)
+    ok('another page cannot open it', wsock(18602, '/ws/console', origin='https://evil.example') is None)
+    jar.clear(); [jar.set_cookie(c) for c in keep]
+    ws.send(json.dumps(dict(ptt=0, on=True)))
+    tone = bytes(2) + b''.join(int(6000 * __import__('math').sin(i / 4)).to_bytes(2, 'little', signed=True) for i in range(160))
+    for i in range(60):
+        ws.send(b'\x02\x00' + tone[2:]); time.sleep(0.02)
+    ws.send(json.dumps(dict(ptt=0, on=False)))
+    calls = until(lambda: [c for c in api('overview', pre=N)['calls'] if c['src'] == 9100 and c['dst'] == 1]); ok('the console talked on talkgroup 1 as radio 9100', calls, api('overview', pre=N)['calls'])
+    heard, told, end = [], [], time.time() + 25
+    while time.time() < end and not (heard and told):
+        kind, data = ws.recv()
+        if kind == 2 and data[0] == 1 and data[1] == 1:
+            heard.append(int.from_bytes(data[2:6], 'big'))
+        elif kind == 1:
+            d = json.loads(data)
+            if d.get('ev') == 'call' and d.get('n') == 1:
+                told.append(d)
+    ok('the other channel heard it: audio frames for the browser, from radio 9100', heard and set(heard) == {9100} and len(data) == 6 + 320, (len(heard), set(heard)))
+    ok('and the page was told who is talking', told and told[0]['src'] == 9100 and told[0]['on'], told)
+    ws.close()
+    ok('remove the channels', api('console/channel/delete', pre=N, id=r['id']) == {} and api('console/channel/delete', pre=N, id=r2['id']) == {} and api('console', pre=N)['channels'] == [])
+
     r = api('upstream/save', pre=N, name='OTHER', masterAddress='fne.example.net', masterPort=62031, peerId=9000991, password='pw', encrypted=False, enable=False); ok('link to another FNE', r == {}, r)
     up = api('peers', pre=N)['upstream']; ok('it is listed without its password', [u['name'] for u in up] == ['MASTERFNE', 'OTHER'] and 'password' not in up[1], up)
     ok('remove one', api('upstream/save', pre=N, index=0, delete=True) == {} and [u['name'] for u in api('peers', pre=N)['upstream']] == ['OTHER'])
-    ok('FNE still runs', until(lambda: ids() == {100001, 100901, 100902}), ids())
+    ok('FNE still runs', until(lambda: ids() == want), ids())
     r = api('tg/save', pre=N, tgid=7, name='Seven', alias='', permittedRids='48207, 48208', rewrite='100001:9:1'); tg = [t for t in api('network', pre=N)['tgs'] if t['source']['tgid'] == 7][0]
     ok('talkgroup routing rules', tg['config']['permittedRids'] == [48207, 48208] and tg['config']['rewrite'] == [dict(peerid=100001, tgid=9, slot=1)], tg)
 
@@ -243,4 +341,7 @@ finally:
         o = os.path.join(T, d, 'out')
         if os.path.exists(o) and 'Traceback' in open(o).read():
             print(d, open(o).read()[-2500:])
-    shutil.rmtree(T, True)
+    if not os.environ.get('KEEP'):
+        shutil.rmtree(T, True)
+    else:
+        print('kept', T)

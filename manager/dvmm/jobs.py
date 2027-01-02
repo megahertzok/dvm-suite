@@ -5,7 +5,7 @@ JOBS = ('install', 'uart', 'reboot', 'firmware', 'check', 'manager', 'tunnel-on'
 PROGRAMS = {'fne': 'dvmfne', 'host': 'dvmhost', 'bridge': 'dvmbridge', 'patch': 'dvmpatch'}
 LOGS = '/var/log/dvm-job'
 COMMIT = 'a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c'      # keep the same as dvm-job
-FIXES = 6
+FIXES = 8
 BUILD = COMMIT + '-%d' % FIXES      # the release plus our fixes/. FIXES is the same number as in dvm-job
 RELEASE = '2026-11-28'
 

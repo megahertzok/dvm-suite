@@ -25,6 +25,9 @@ OTAR = [
     (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$02', 'request', 'fail', 'Radio asked, but says it has no UKEK',
      'The UKEK is not in the radio any more, or never was. Open Radios, Manage, Show load sheet, and load it again with your keyloader. Then turn on Infinite UKEK Retention in CPS, under Secure Wide, or a battery change can erase it again.'),
     (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$\w+ \((?P<why>.*?)\), auth = (?P<auth>\d)', 'request', 'ok', 'Radio asked for a rekey', ''),
+    (r'KMF-initiated rekey, RSI = (?P<rid>\d+)', 'request', 'ok', 'The KMF asked the radio to rekey', ''),
+    (r'UNABLE_TO_DECRYPT.*llId = (?P<rid>\d+)', 'decrypt', 'fail', 'Radio says it cannot decrypt',
+     'Its keys are stale or missing. A rekey is queued for the next time it is heard, or request one from the radio now.'),
     (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+)', 'warm', 'wait', 'Warm start sent, waiting on the radio', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$20', 'warm', 'ok', 'Radio answered the warm start', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$1E', 'ack', 'ok', 'Radio answered the rekey', ''),
@@ -80,6 +83,12 @@ VOICE_RF = re.compile(r'P25 Voice Call, srcId = (\d+), dstId = (\d+)')
 HDU = re.compile(r'HDU \(Header Data Unit\), dstId = (\d+), algo = \$(\w+), kid = \$(\w+)')
 BER = re.compile(r'TDU \(.*?\), total frames: (\d+).*BER: ([\d.]+)%')
 DATACALL = re.compile(r'PDU \(Packet Data Unit\), (CONV_DATA_REG|KMM|ISP|ARP)')
+DATAPEER = re.compile(r'P25, Data Call (Start|End), peer = (\d+), (?:llId|srcId) = (\d+)')
+# radio commands and their answers, as dvmhost and the FNE log them
+# what dvmhost logs when a radio answers over the air: op $80 check, $FF inhibit, $FE uninhibit
+TSDU_RF = re.compile(r'P25, TSDU .*?(IOSP_EXT_FNCT|IOSP_ACK_RSP|ISP_STS_Q_RSP|IOSP_STS_UPDT|IOSP_MSG_UPDT) \(.*?\)(?:, op = \$(\w+))?.*?(?:tgt|srcId) = (\d+)')
+OPS = {'80': 'radio check', 'FF': 'radio inhibit', 'FE': 'radio uninhibit', 'IOSP_ACK_RSP': 'call alert', 'ISP_STS_Q_RSP': 'status query', 'IOSP_STS_UPDT': 'status update', 'IOSP_MSG_UPDT': 'message'}
+COMMAND = re.compile(r'(radio check|radio inhibit|radio uninhibit|call alert|status query|radio monitor|radio dynamic regroup(?: cancel)?) (request|response) from (\d+) to (?:TG)?(\d+)|(ack response) from (\d+) to (\d+)|(status query response|status update) from (\d+)')
 
 
 WEAK = 'The radio and the board hear each other, but not cleanly. Move the radio to 10 to 20 feet with both antennas on, then try again. If it keeps happening, calibrate the board.'
@@ -128,6 +137,40 @@ class Events:
         self.current = None  # stream in progress on RF
         self.subs, self.born = [], time.time() - 5
         self.unknown, self.unknown_file, self._dump = collections.deque(maxlen=500), None, None
+        self.commands = collections.deque(maxlen=200)   # radio commands sent, and what came back
+
+    def note_command(self, rid, cmd, at):
+        with self.lock:
+            self.commands.append(dict(at=at, radio=rid, what=cmd, dir='sent'))
+
+    def _command(self, at, text, src, tag=''):
+        if tag == 'RF':
+            m = TSDU_RF.search(text)
+            if m:
+                lco, op, radio = m.groups()
+                what = OPS.get((op or '').upper()) if lco == 'IOSP_EXT_FNCT' else OPS.get(lco)
+                if what and int(radio) > 0:
+                    self._answer(at, int(radio), what)
+                return True
+        m = COMMAND.search(text)
+        if not m:
+            return False
+        g = m.groups()
+        if g[0]:
+            what, d, a, b = g[0], g[1], int(g[2]), int(g[3])
+            radio = b if d == 'request' else a
+        elif g[4]:
+            what, d, radio = 'call alert', 'response', int(g[5])
+        else:
+            what, d, radio = g[7], 'response', int(g[8])
+        if d == 'response' and radio > 0:
+            self._answer(at, radio, what)
+        return True
+
+    def _answer(self, at, radio, what):
+        self.commands.append(dict(at=at, radio=radio, what=what, dir='answer'))
+        self.radios.setdefault(radio, {}).update(last=at, what='answer')
+        self.emit('command', at, dict(at=at, radio=radio, what=what))
 
     def emit(self, kind, at, d):
         """Pass news on, but not the old log lines read at start-up."""
@@ -198,7 +241,14 @@ class Events:
                         c.update(live=False, dur=int(dur or 0))
                         self.emit('call', at, dict(event='end', at=at, radio=int(src), talkgroup=int(dst), site=int(peer), seconds=int(dur or 0)))
                         break
-            self.radios.setdefault(int(src), {}).update(last=at, what='voice')
+            self.radios.setdefault(int(src), {}).update(last=at, what='voice', peer=int(peer))
+            return
+        m = DATAPEER.search(text)
+        if m and m.group(1) == 'End':
+            rid = int(m.group(3))
+            self.radios.setdefault(rid, {}).update(last=at, what='data', peer=int(m.group(2)))
+            self.emit('data', at, dict(at=at, radio=rid, site=int(m.group(2))))
+        if self._command(at, text, 'fne'):
             return
         if 'Loaded' in text and 'crypto lookup table' in text:
             self.last['keys_loaded'] = at
@@ -279,6 +329,8 @@ class Events:
         if tag == 'NET':
             if lvl == 'E' or 'NAK' in text:
                 self.last['net_error'] = (at, text)
+        if self._command(at, text, 'host', tag):
+            return
         m = VOICE_RF.search(text)
         if m:
             self.last['rf'] = at
@@ -312,41 +364,47 @@ class Events:
 
 
 class Tailer(threading.Thread):
-    """Follows the newest DVM log file for one program, across day changes."""
+    """Follows the newest DVM log file of one program, across day changes. A program that
+    runs several times over (bridges, patches, console channels) writes one file each,
+    named PROGRAM-id-date.log, and every one of them is followed."""
 
     def __init__(self, events, src, pattern):
         super().__init__(daemon=True)
         self.events, self.src, self.pattern = events, src, pattern
-        self.path, self.pos, self.buf = None, 0, b''
-        self.live = False       # the first read is old lines
+        self.files, self.started = {}, False
 
     def poll(self):
-        files = [f for f in glob.glob(self.pattern) if 'activity' not in f]
-        if not files:
-            return
-        newest = max(files, key=os.path.getmtime)
-        if newest != self.path:
-            if self.path and os.path.exists(self.path):
-                self._read()
-            self.path, self.buf = newest, b''
-            self.pos = max(0, os.path.getsize(newest) - 2_000_000)
-            if self.pos:
-                with open(newest, 'rb') as f:
-                    f.seek(self.pos); f.readline(); self.pos = f.tell()
-        self._read()
+        newest = {}
+        for f in glob.glob(self.pattern):
+            if 'activity' in f:
+                continue
+            key = re.sub(r'-\d{4}-\d{2}-\d{2}\.log$', '', os.path.basename(f))
+            if key not in newest or os.path.getmtime(f) > os.path.getmtime(newest[key]):
+                newest[key] = f
+        for key, path in newest.items():
+            st = self.files.get(key)
+            if not st or st['path'] != path:
+                if st and os.path.exists(st['path']):
+                    self._read(st)
+                st = self.files[key] = dict(path=path, pos=max(0, os.path.getsize(path) - 2_000_000), buf=b'', live=self.started)
+                if st['pos']:
+                    with open(path, 'rb') as f:
+                        f.seek(st['pos']); f.readline(); st['pos'] = f.tell()
+            self._read(st)
+        self.started = True
 
-    def _read(self):
-        if os.path.getsize(self.path) < self.pos:
-            self.pos = 0
-        with open(self.path, 'rb') as f:
-            f.seek(self.pos)
+    def _read(self, st):
+        if os.path.getsize(st['path']) < st['pos']:
+            st['pos'] = 0
+        with open(st['path'], 'rb') as f:
+            f.seek(st['pos'])
             data = f.read()
-            self.pos = f.tell()
-        *lines, self.buf = (self.buf + data).split(b'\n')
+            st['pos'] = f.tell()
+        *lines, st['buf'] = (st['buf'] + data).split(b'\n')
         for ln in lines:
             if ln.strip():
-                self.events.feed(self.src, ln.decode('utf-8', 'replace').rstrip(), self.live)
-        self.live = True
+                self.events.feed(self.src, ln.decode('utf-8', 'replace').rstrip(), st['live'])
+        st['live'] = True
 
     def run(self):
         while True:
