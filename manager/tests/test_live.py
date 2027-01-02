@@ -102,8 +102,8 @@ try:
     log = until(lambda: [x for x in api('log', src='fne')['rows'] if 'TEK=1, UKEK=2' in x['text']])
     ok('real dvmfne opened the key file and counted the keys', log)
     ok('dvmfne sees UKEK by radio ID', [x for x in api('log', src='fne')['rows'] if 'UKEK RSI: 48207' in x['text']])
-    st = api('network')['stats']
-    ok('dvmfne loaded the radio list', st['ridTotalEntries'] == 2 and st['cryptoKeyTotalEntries'] == 1, st)
+    st = until(lambda: (lambda x: x if x['ridTotalEntries'] == 2 and x['cryptoKeyTotalEntries'] == 1 else None)(api('network')['stats']))
+    ok('dvmfne loaded the radio list', st, api('network')['stats'])
 
     for what, sec in (('voice key', k['key']), ('UKEK', s['key'])):
         ok('%s is nowhere on disk in the clear' % what, not disk('a', sec), disk('a', sec))
