@@ -135,6 +135,22 @@ def set_many(text, changes, create=False):
     return text
 
 
+def ensure_section(text, path):
+    """Add an empty section (a mapping with nothing in it yet) under its parent, if it is not there."""
+    items = parse(text)
+    if any(s['path'] == path and s['kind'] == 'section' for s in items):
+        return text
+    parent, _, key = path.rpartition('.')
+    p = next((s for s in items if s['path'] == parent and s['kind'] == 'section'), None)
+    if p is None or not re.fullmatch(r'\w+', key):
+        raise KeyError('No such section: ' + parent)
+    kid = next((s for s in items if s['path'].startswith(parent + '.')), None)
+    pad = ' ' * (kid['indent'] if kid else p['indent'] + 4)
+    lines = text.split('\n')
+    lines.insert(p['line'] + 1, pad + key + ':')
+    return '\n'.join(lines)
+
+
 def check(text):
     """Cheap sanity check for the raw editor. Returns an error string or None."""
     for n, line in enumerate(text.split('\n'), 1):

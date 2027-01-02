@@ -258,6 +258,18 @@ protocols:
         enable: true
         # Sets the number of TDU preambles to transmit at the start of a transmission.
         tduPreambleCount: 6
+        # Confirmed data over the air: key messages, registration answers, IP data.
+        data:
+            # Preamble before each packet on a simplex site, in milliseconds (0 to 2000). A radio that has
+            # just stopped transmitting needs it to lock on.
+            leadInMs: 250
+            # Seconds to wait for any answer before the whole packet is sent again (0 turns it off, up to 120).
+            # An APX NEXT takes about 12 seconds to answer a key message.
+            resendWait: 12
+            # How many times a packet is sent again before it is given up on (0 to 20).
+            resendAttempts: 4
+            # Answer a radio's request for missing blocks with the whole packet, not just those blocks.
+            resendWhole: false
 
         #
         # P25 Control Channel Configuration

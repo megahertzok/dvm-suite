@@ -1,5 +1,5 @@
 """Everything the web interface can do, independent of HTTP."""
-import base64, io, json, os, re, secrets, shutil, tarfile, threading, time, urllib.parse
+import base64, io, json, os, re, secrets, shutil, tarfile, threading, time, traceback, urllib.parse
 from . import board, diag, ekc, jobs, passkeys, vault, yamlform
 from .base import HERE, UserError, _int, _text, both
 from .events import Events, Tailer
@@ -94,6 +94,16 @@ class App(More, Fleet):
                 self._try_service(w, 'start')
         self.instances.start_all()
         self.console.refresh()
+        threading.Thread(target=self._minutes, daemon=True).start()
+
+    def _minutes(self):
+        """Housekeeping once a minute: queued rekeys are tried again on the timer."""
+        while True:
+            time.sleep(60)
+            try:
+                self.keep_trying()
+            except Exception:
+                traceback.print_exc()
 
     def signed_in(self, password):
         """Called with a password that has just been checked."""
@@ -700,8 +710,14 @@ class App(More, Fleet):
     def network(self):
         t = self.read_conf('fne')
         g = lambda p: yamlform.get(t, p)
+        h = self.read_conf('host') if 'host' in self.roles() else ''
+        hg = lambda p, d: yamlform.get(h, p, d) if h else None
         out = dict(kmf=dict(enable=g('master.kmf.enable') and g('master.crypto_container.enable'), rsi=g('master.kmf.rsi'), warmStart=g('master.kmf.warmStart'),
-                            changeover=g('master.kmf.changeoverAfterRekey'), endNull=yamlform.get(t, 'master.kmf.nullAfterUpdate', True), debug=g('master.kmf.debug'), overIp=self.over_ip(), ip=KMF_IP, ipPort=KMF_PORT), port=g('master.port'),
+                            changeover=g('master.kmf.changeoverAfterRekey'), endNull=yamlform.get(t, 'master.kmf.nullAfterUpdate', True), debug=g('master.kmf.debug'), overIp=self.over_ip(), ip=KMF_IP, ipPort=KMF_PORT,
+                            responseTimeout=yamlform.get(t, 'master.kmf.responseTimeout', 30), attempts=yamlform.get(t, 'master.kmf.attempts', 3),
+                            # dvmhost's side of it, when this machine is the site
+                            leadInMs=hg('protocols.p25.data.leadInMs', 250), resendWait=hg('protocols.p25.data.resendWait', 12), resendAttempts=hg('protocols.p25.data.resendAttempts', 4), resendWhole=hg('protocols.p25.data.resendWhole', False),
+                            retryMinutes=self.settings.get('retryMinutes', 10), retryMax=self.settings.get('retryMax', 48)), port=g('master.port'),
                    encrypted=g('master.encrypted'), peers=self.live().get('peers') or [], stats=self.live().get('stats'), tgs=[], err='')
         try:
             out['tgs'] = self.talkgroups()
@@ -728,9 +744,21 @@ class App(More, Fleet):
             'vtun.enable': ip, 'vtun.digitalMode': 'p25', 'vtun.address': KMF_IP, 'vtun.netmask': '255.255.255.0', 'vtun.broadcast': IPNET + '255',
             'master.packetData.ipPool.startAddress': IPNET + '200', 'master.packetData.ipPool.endAddress': IPNET + '250', 'master.kmf.otarPort': KMF_PORT if ip else 0,
             'master.kmf.enable': b('enable'), 'master.crypto_container.enable': b('enable'), 'master.kmf.rsi': _int(d.get('rsi'), 1, 9999999, 'KMF ID'),
-            'master.kmf.warmStart': b('warmStart'), 'master.kmf.changeoverAfterRekey': b('changeover'), 'master.kmf.nullAfterUpdate': b('endNull'), 'master.kmf.debug': b('debug')},
-            create=True))     # nullAfterUpdate is newer than some installed files
+            'master.kmf.warmStart': b('warmStart'), 'master.kmf.changeoverAfterRekey': b('changeover'), 'master.kmf.nullAfterUpdate': b('endNull'), 'master.kmf.debug': b('debug'),
+            'master.kmf.responseTimeout': _int(d.get('responseTimeout', 30), 5, 300, 'Wait for the radio'), 'master.kmf.attempts': _int(d.get('attempts', 3), 1, 10, 'Attempts')},
+            create=True))     # nullAfterUpdate, responseTimeout and attempts are newer than some installed files
+        # how the page keeps trying on its own
+        self.settings['retryMinutes'] = _int(d.get('retryMinutes', 10), 1, 1440, 'Minutes between tries')
+        self.settings['retryMax'] = _int(d.get('retryMax', 48), 1, 1000, 'Tries')
+        self.save_settings()
         self._try_service('fne', 'restart')
+        if 'host' in self.roles() and 'leadInMs' in d:
+            # older files have no data section; give them one
+            text = yamlform.ensure_section(self.read_conf('host'), 'protocols.p25.data')
+            self.write('config.yml', yamlform.set_many(text, {
+                'protocols.p25.data.leadInMs': _int(d.get('leadInMs', 250), 0, 2000, 'Lead-in'), 'protocols.p25.data.resendWait': _int(d.get('resendWait', 12), 0, 120, 'Wait before resending'),
+                'protocols.p25.data.resendAttempts': _int(d.get('resendAttempts', 4), 0, 20, 'Resend attempts'), 'protocols.p25.data.resendWhole': b('resendWhole')}, create=True))
+            self._try_service('host', 'restart')
 
     # ---- settings, raw files, history -------------------------------------
     def _which(self, which):

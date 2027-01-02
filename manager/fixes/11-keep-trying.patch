@@ -1,0 +1,745 @@
+diff --git a/src/fne/network/P25OTARService.cpp b/src/fne/network/P25OTARService.cpp
+index f4587d8..5caec29 100644
+--- a/src/fne/network/P25OTARService.cpp
++++ b/src/fne/network/P25OTARService.cpp
+@@ -62,7 +62,7 @@ using namespace p25::kmm;
+ // more than the default to originate the encrypted Warm-Start acknowledgment so we
+ // a radio needs about 7 seconds to answer a clean message, and up to 4 resends
+ // at 2 to 3 seconds each when blocks are lost
+-#define WARM_START_TIMEOUT_MS 30000U
++// how long a radio gets to answer is master.kmf.responseTimeout, see responseTimeoutMs()
+ 
+ // ---------------------------------------------------------------------------
+ //  Global Functions
+@@ -409,97 +409,136 @@ bool P25OTARService::processDLD(const uint8_t* data, uint32_t len, uint32_t llId
+ void P25OTARService::clock(uint32_t ms)
+ {
+     const uint64_t now = monotonicMilliseconds();
+-    std::vector<WarmStartTransaction> timedOutWarmStarts;
++
++    // what to send a radio that has not answered in time
++    enum class Again { WARM_START, BEGIN_REKEY, REKEY };
++    struct Overdue {
++        Again what;
++        WarmStartTransaction transaction;
++    };
++    std::vector<Overdue> overdue;
+ 
+     // scope is intentional
+     {
+-        // scope is intentional
+-        {
+-            std::lock_guard<std::mutex> lock(m_warmStartMutex);
++        std::lock_guard<std::mutex> lock(m_warmStartMutex);
+ 
+-            // a missing Warm-Start acknowledgment does not prevent the Rekey
+-            // attempt -- advance exactly once when the response timer expires
+-            for (auto it = m_warmStartTransactions.begin(); it != m_warmStartTransactions.end();) {
+-                if (it->second.deadline > now) {
+-                    ++it;
+-                    continue;
+-                }
++        // a message the radio has not answered is sent again, up to master.kmf.attempts times
++        // in all, before the next step; a missing Warm-Start acknowledgment then still does
++        // not prevent the Rekey attempt
++        for (auto it = m_warmStartTransactions.begin(); it != m_warmStartTransactions.end();) {
++            if (it->second.deadline > now) {
++                ++it;
++                continue;
++            }
+ 
+-                if (it->second.state == WarmStartState::WAIT_WARM_ACK) {
++            const uint8_t attempts = m_network->m_kmfAttempts;
++            if (it->second.state == WarmStartState::WAIT_WARM_ACK) {
++                if (it->second.attempts < attempts && it->second.temporaryKId != 0U) {
++                    it->second.attempts++;
++                    LogWarning(LOG_P25, P25_KMM_STR ", Warm-Start acknowledgment timed out; sending it again, RSI = %u, attempt = %u/%u", it->first, it->second.attempts, attempts);
++                    it->second.deadline = now + responseTimeoutMs();
++                    overdue.push_back(Overdue{ Again::WARM_START, it->second });
++                }
++                else {
+                     LogWarning(LOG_P25, P25_KMM_STR ", Warm-Start acknowledgment timed out; beginning Rekey, RSI = %u", it->first);
+                     it->second.state = WarmStartState::WAIT_REKEY_ACK;
+-                    it->second.deadline = now + WARM_START_TIMEOUT_MS;
+-                    timedOutWarmStarts.push_back(it->second);
+-                    ++it;
+-                } else {
+-                    LogWarning(LOG_P25, P25_KMM_STR ", rekey transaction timed out, RSI = %u", it->first);
+-                    eraseBytes(it->second.temporaryTEK.data(), it->second.temporaryTEK.size());
+-                    it = m_warmStartTransactions.erase(it);
++                    it->second.attempts = 1U;
++                    it->second.deadline = now + responseTimeoutMs();
++                    overdue.push_back(Overdue{ Again::BEGIN_REKEY, it->second });
+                 }
++                ++it;
++            } else if (it->second.state == WarmStartState::WAIT_REKEY_ACK && it->second.attempts < attempts && !it->second.pendingRekeyMNs.empty()) {
++                it->second.attempts++;
++                LogWarning(LOG_P25, P25_KMM_STR ", Rekey acknowledgment timed out; sending the Rekey Command again, RSI = %u, attempt = %u/%u", it->first, it->second.attempts, attempts);
++                it->second.deadline = now + responseTimeoutMs();
++                overdue.push_back(Overdue{ Again::REKEY, it->second });
++                ++it;
++            } else {
++                LogWarning(LOG_P25, P25_KMM_STR ", rekey transaction timed out, RSI = %u", it->first);
++                eraseBytes(it->second.temporaryTEK.data(), it->second.temporaryTEK.size());
++                it = m_warmStartTransactions.erase(it);
+             }
+         }
++    }
+ 
+-        // construct and send Rekey outside the transaction lock -- the command is
+-        // protected by the temporary TEK sent in the original Warm Start
+-        for (WarmStartTransaction& transaction : timedOutWarmStarts) {
+-            uint32_t payloadSize = 0U;
+-            KMMAuthContext auth;
++    // build and send outside the transaction lock -- a Rekey is protected by the
++    // temporary TEK sent in the Warm Start, or by a key the radio already holds
++    for (Overdue& item : overdue) {
++        WarmStartTransaction& transaction = item.transaction;
++        uint32_t payloadSize = 0U;
++        KMMAuthContext auth;
+ 
+-            std::vector<std::vector<uint8_t>> additionalResponses;
++        std::vector<std::vector<uint8_t>> additionalResponses;
+ 
+-            // prepare the Rekey command for transmission
+-            UInt8Array rekey = write_KMM_Rekey_Command(transaction.llId, transaction.rsi,
++        UInt8Array message;
++        const char* name = "rekey";
++        switch (item.what) {
++        case Again::WARM_START:
++            name = "warm start";
++            message = write_KMM_WarmStart_Again(transaction, &payloadSize);
++            break;
++        case Again::BEGIN_REKEY:
++            message = write_KMM_Rekey_Command(transaction.llId, transaction.rsi,
+                 KMM_HelloFlag::REKEY_REQUEST_UKEK, &payloadSize, auth, &additionalResponses, true);
++            break;
++        case Again::REKEY:
++            message = write_KMM_Rekey_Command(transaction.llId, transaction.rsi,
++                KMM_HelloFlag::REKEY_REQUEST_UKEK, &payloadSize, auth, &additionalResponses, transaction.temporaryKId != 0U, true);
++            break;
++        }
++
++        bool sent = message != nullptr && payloadSize > 0U;
++        uint8_t algoId = ALGO_UNENCRYPT;
++        uint16_t kid = 0U;
++        bool encrypted = true;
++        if (sent)
++            sent = resolveResponseSecurity(message.get(), payloadSize, encrypted, algoId, kid);
++
++        // lambda function to send the message, either via the data link independent endpoint or the standard PDU writer
++        auto send = [&](const uint8_t* response, uint32_t responseLength) -> bool {
++            uint8_t mi[MI_LENGTH_BYTES] = { 0U };
++            UInt8Array encryptedResponse = cryptKMM(algoId, kid, mi, response, responseLength, encrypted);
++            if (encryptedResponse == nullptr)
++                return false;
+ 
+-            bool sent = rekey != nullptr && payloadSize > 0U;
+-            uint8_t algoId = ALGO_UNENCRYPT;
+-            uint16_t kid = 0U;
+-            bool encrypted = true;
+-            if (sent)
+-                sent = resolveResponseSecurity(rekey.get(), payloadSize, encrypted, algoId, kid);
+-
+-            // lambda function to send the Rekey command, either via the data link independent endpoint or the standard PDU writer
+-            auto sendRekey = [&](const uint8_t* response, uint32_t responseLength) -> bool {
+-                uint8_t mi[MI_LENGTH_BYTES] = { 0U };
+-                UInt8Array encryptedResponse = cryptKMM(algoId, kid, mi, response, responseLength, true);
+-                if (encryptedResponse == nullptr)
++            if (transaction.dataLinkIndependent) {
++                if (!transaction.hasDLIEndpoint || m_frameQueue == nullptr)
+                     return false;
+ 
+-                if (transaction.dataLinkIndependent) {
+-                    if (!transaction.hasDLIEndpoint || m_frameQueue == nullptr)
+-                        return false;
++                std::vector<uint8_t> datagram(14U + responseLength, 0U);
++                datagram[0U] = 0U;
++                datagram[1U] = MFG_STANDARD;
++                datagram[2U] = algoId;
++                SET_UINT16(kid, datagram.data(), 3U);
++                ::memcpy(datagram.data() + 5U, mi, MI_LENGTH_BYTES);
++                ::memcpy(datagram.data() + 14U, encryptedResponse.get(), responseLength);
++                return m_frameQueue->write(datagram.data(), (uint32_t)datagram.size(),
++                    transaction.dliAddress, transaction.dliAddressLength);
++            }
+ 
+-                    std::vector<uint8_t> datagram(14U + responseLength, 0U);
+-                    datagram[0U] = 0U;
+-                    datagram[1U] = MFG_STANDARD;
+-                    datagram[2U] = algoId;
+-                    SET_UINT16(kid, datagram.data(), 3U);
+-                    ::memcpy(datagram.data() + 5U, mi, MI_LENGTH_BYTES);
+-                    ::memcpy(datagram.data() + 14U, encryptedResponse.get(), responseLength);
+-                    return m_frameQueue->write(datagram.data(), (uint32_t)datagram.size(),
+-                        transaction.dliAddress, transaction.dliAddressLength);
+-                }
++            // a warm start goes in the clear, under its own MAC; everything else under a key the radio holds
++            return m_packetData->write_PDU_KMM(encryptedResponse.get(), responseLength,
++                transaction.llId, encrypted, algoId, kid, encrypted ? mi : nullptr);
++        };
+ 
+-                return m_packetData->write_PDU_KMM(encryptedResponse.get(), responseLength,
+-                    transaction.llId, true, algoId, kid, mi);
+-            };
++        if (sent)
++            sent = send(message.get(), payloadSize);
+ 
+-            if (sent)
+-                sent = sendRekey(rekey.get(), payloadSize);
+-
+-            if (sent) {
+-                for (const std::vector<uint8_t>& response : additionalResponses) {
+-                    if (!sendRekey(response.data(), (uint32_t)response.size())) {
+-                        sent = false;
+-                        break;
+-                    }
++        if (sent) {
++            for (const std::vector<uint8_t>& response : additionalResponses) {
++                if (!send(response.data(), (uint32_t)response.size())) {
++                    sent = false;
++                    break;
+                 }
+             }
++        }
+ 
++        if (item.what == Again::BEGIN_REKEY)
+             LogInfoEx(LOG_P25, P25_KMM_STR ", Warm-Start timeout, rekey %s, RSI = %u", sent ? "start" : "failed", transaction.rsi);
+-            if (!sent)
+-                eraseWarmStart(transaction.rsi);
+-        }
++        else
++            LogInfoEx(LOG_P25, P25_KMM_STR ", %s sent again %s, RSI = %u", name, sent ? "over the air" : "could not be sent", transaction.rsi);
++        if (!sent)
++            eraseWarmStart(transaction.rsi);
+     }
+ 
+     if (m_socket != nullptr) {
+@@ -678,6 +717,103 @@ uint16_t P25OTARService::reserveOutboundMessageNumbers(uint32_t rsi, uint16_t co
+     return first;
+ }
+ 
++/* How long the KMF waits for a radio's answer, in milliseconds. */
++
++uint64_t P25OTARService::responseTimeoutMs() const
++{
++    return (uint64_t)m_network->m_kmfResponseTimeout * 1000U;
++}
++
++/* The message number of the current send that an acknowledgment of an earlier send stands for. */
++
++uint16_t P25OTARService::currentRekeyMN(const WarmStartTransaction& transaction, uint16_t mn)
++{
++    if (transaction.rekeySendFirstMNs.size() < 2U)
++        return mn;
++    const uint16_t current = transaction.rekeySendFirstMNs.back();
++    for (uint16_t first : transaction.rekeySendFirstMNs) {
++        const uint16_t batch = (uint16_t)(mn - first);
++        if (batch < transaction.rekeyBatchCount)
++            return (uint16_t)(current + batch);
++    }
++    return mn;
++}
++
++/* Sends the warm start of an open transaction again, with a new message number. */
++
++UInt8Array P25OTARService::write_KMM_WarmStart_Again(WarmStartTransaction& transaction, uint32_t* payloadSize)
++{
++    if (payloadSize != nullptr)
++        *payloadSize = 0U;
++
++    EKCKeyItem ukek = resolveUKEK(transaction.rsi);
++    if (ukek.isInvalid() || ukek.algId() != ALGO_AES_256)
++        return nullptr;
++
++    uint8_t ukekBytes[P25DEF::MAX_ENC_KEY_LENGTH_BYTES] = { 0U };
++    if (ukek.getKey(ukekBytes) != P25DEF::MAX_ENC_KEY_LENGTH_BYTES)
++        return nullptr;
++
++    // the same temporary key, wrapped the same way; only the number is new, so the
++    // radio does not take it for a replay
++    P25Crypto crypto;
++    UInt8Array wrapped = crypto.cryptAES_TEK(ukekBytes, transaction.temporaryTEK.data(), P25DEF::MAX_ENC_KEY_LENGTH_BYTES);
++    eraseBytes(ukekBytes, sizeof(ukekBytes));
++    if (wrapped == nullptr)
++        return nullptr;
++
++    const uint16_t mn = reserveOutboundMessageNumbers(transaction.llId);
++
++    KeyItem warmKey;
++    warmKey.keyFormat(KMM_KEY_FORMAT_TEK);
++    warmKey.sln(0U);
++    warmKey.kId(transaction.temporaryKId);
++    warmKey.setKey(wrapped.get(), P25DEF::MAX_WRAPPED_ENC_KEY_LENGTH_BYTES);
++
++    KMMWarmStartCommand outKmm;
++    outKmm.setSrcLLId(m_network->m_kmfRsi);
++    outKmm.setDstLLId(transaction.rsi);
++    outKmm.setResponseKind(KMM_ResponseKind::IMMEDIATE);
++    outKmm.setHasMessageNumber(true);
++    outKmm.setMessageNumber(mn);
++    outKmm.setMACType(KMM_MAC::ENH_MAC);
++    outKmm.setMACAlgId(ALGO_AES_256);
++    outKmm.setMACKId(0U);
++    outKmm.setMACFormat(KMM_MAC_FORMAT_CBC);
++    outKmm.setDecryptInfoFmt(KMM_DECRYPT_INSTRUCT_NONE);
++    outKmm.setKEKAlgId(ukek.algId());
++    outKmm.setKEKKId((uint16_t)ukek.kId());
++    outKmm.setKeyLength(P25DEF::MAX_WRAPPED_ENC_KEY_LENGTH_BYTES);
++    outKmm.setTEKAlgId(ALGO_AES_256);
++    outKmm.setKey(warmKey);
++
++    const uint32_t length = outKmm.fullLength();
++    UInt8Array encoded = std::make_unique<uint8_t[]>(length);
++    ::memset(encoded.get(), 0x00U, length);
++    outKmm.encode(encoded.get());
++    outKmm.generateMAC(transaction.temporaryTEK.data(), encoded.get());
++
++    // scope is intentional
++    {
++        std::lock_guard<std::mutex> lock(m_warmStartMutex);
++        auto it = m_warmStartTransactions.find(transaction.rsi);
++        if (it != m_warmStartTransactions.end()) {
++            it->second.earlierWarmStartMNs.push_back(it->second.warmStartMN);
++            it->second.warmStartMN = mn;
++        }
++    }
++
++    if (payloadSize != nullptr)
++        *payloadSize = length;
++
++    if (m_verbose) {
++        LogInfoEx(LOG_P25, P25_KMM_STR ", %s, llId = %u, RSI = %u, temporaryKId = $%04X, again, attempt = %u/%u", outKmm.toString().c_str(),
++            transaction.llId, transaction.rsi, transaction.temporaryKId, transaction.attempts, m_network->m_kmfAttempts);
++    }
++
++    return encoded;
++}
++
+ /* Reads the outbound message numbers kept from earlier runs. */
+ 
+ void P25OTARService::loadMessageNumbers()
+@@ -1320,7 +1456,7 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+                     auto it = m_warmStartTransactions.find(kmm->getSrcLLId());
+                     correlated = it != m_warmStartTransactions.end() &&
+                         it->second.state == WarmStartState::WAIT_REKEY_ACK &&
+-                        std::find(it->second.pendingRekeyMNs.begin(), it->second.pendingRekeyMNs.end(), kmm->getMessageNumber()) != it->second.pendingRekeyMNs.end();
++                        std::find(it->second.pendingRekeyMNs.begin(), it->second.pendingRekeyMNs.end(), currentRekeyMN(it->second, kmm->getMessageNumber())) != it->second.pendingRekeyMNs.end();
+                 }
+ 
+                 // if the NAK is correlated with an outstanding Rekey transaction, initiate a Change-RSI procedure
+@@ -1402,13 +1538,15 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+ 
+                     auto it = m_warmStartTransactions.find(kmm->getSrcLLId());
+                     validWarmAck = it != m_warmStartTransactions.end() && it->second.state == WarmStartState::WAIT_WARM_ACK &&
+-                        kmm->getHasMessageNumber() && kmm->getMessageNumber() == it->second.warmStartMN;
++                        kmm->getHasMessageNumber() && (kmm->getMessageNumber() == it->second.warmStartMN ||
++                        std::find(it->second.earlierWarmStartMNs.begin(), it->second.earlierWarmStartMNs.end(), kmm->getMessageNumber()) != it->second.earlierWarmStartMNs.end());
+ 
+                     // if the Warm-Start acknowledgment is valid, update the transaction state and deadline
+                     if (validWarmAck) {
+                         temporaryKId = it->second.temporaryKId;
+                         it->second.state = WarmStartState::WAIT_REKEY_ACK;
+-                        it->second.deadline = monotonicMilliseconds() + WARM_START_TIMEOUT_MS;
++                        it->second.attempts = 1U;
++                        it->second.deadline = monotonicMilliseconds() + responseTimeoutMs();
+                     }
+                 }
+ 
+@@ -1445,7 +1583,7 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+                 // find the warm start transaction corresponding to the source LLID
+                 auto it = m_warmStartTransactions.find(kmm->getSrcLLId());
+                 if (it != m_warmStartTransactions.end() && it->second.state == WarmStartState::WAIT_REKEY_ACK) {
+-                    auto mn = std::find(it->second.pendingRekeyMNs.begin(), it->second.pendingRekeyMNs.end(), kmm->getMessageNumber());
++                    auto mn = std::find(it->second.pendingRekeyMNs.begin(), it->second.pendingRekeyMNs.end(), currentRekeyMN(it->second, kmm->getMessageNumber()));
+                     bool statusesAccepted = kmm->getAckMessageId() == KMM_MessageType::REKEY_CMD && kmm->getHasMessageNumber() && mn != it->second.pendingRekeyMNs.end() &&
+                         kmm->getNumberOfKeyStatus() > 0U;
+ 
+@@ -1469,7 +1607,7 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+                         m_warmStartTransactions.erase(it);
+                     } else {
+                         it->second.pendingRekeyMNs.erase(mn);
+-                        it->second.deadline = monotonicMilliseconds() + WARM_START_TIMEOUT_MS;
++                        it->second.deadline = monotonicMilliseconds() + responseTimeoutMs();
+ 
+                         // if there are no more pending rekey message numbers, clean up the warm start transaction
+                         if (it->second.pendingRekeyMNs.empty()) {
+@@ -1882,7 +2020,7 @@ bool P25OTARService::startRekey(uint32_t rsi, uint32_t peerId, std::string& why)
+ /* Helper used to return a Rekey-Command KMM to the calling SU. */
+ 
+ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRSI, uint8_t flags, uint32_t* payloadSize,
+-    const KMMAuthContext& auth, std::vector<std::vector<uint8_t>>* additionalResponses, bool useWarmStartTEK)
++    const KMMAuthContext& auth, std::vector<std::vector<uint8_t>>* additionalResponses, bool useWarmStartTEK, bool again)
+ {
+     uint8_t mi[MI_LENGTH_BYTES];
+     ::memset(mi, 0x00U, MI_LENGTH_BYTES);
+@@ -2140,9 +2278,15 @@ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRS
+         batch.generateMAC(macTek, encoded.data());
+ 
+         if (m_verbose) {
+-            LogInfoEx(LOG_P25, P25_KMM_STR ", %s, llId = %u, kId = $%04X, RSI = %u, batch = %u/%u, keyCount = %u, moreToFollow = %u",
++            std::string againNote;
++            if (again) {
++                // the count is only for the log; the transaction lock is taken further down
++                auto t = m_warmStartTransactions.find(kmmRSI);
++                againNote = ", again, attempt = " + std::to_string(t != m_warmStartTransactions.end() ? (unsigned)t->second.attempts : 0U) + "/" + std::to_string((unsigned)m_network->m_kmfAttempts);
++            }
++            LogInfoEx(LOG_P25, P25_KMM_STR ", %s, llId = %u, kId = $%04X, RSI = %u, batch = %u/%u, keyCount = %u, moreToFollow = %u%s",
+                 batch.toString().c_str(), batch.getSrcLLId(), batch.getKId(), batch.getDstLLId(), uint32_t(batchIndex + 1U),
+-                uint32_t(batchCount), uint32_t(end - begin), batch.getComplete() ? 0U : 1U);
++                uint32_t(batchCount), uint32_t(end - begin), batch.getComplete() ? 0U : 1U, againNote.c_str());
+         }
+ 
+         if (batchIndex == 0U) {
+@@ -2166,7 +2310,7 @@ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRS
+         // look up the Warm Start transaction, or replace any stale direct-rekey
+         // transaction with the newly emitted command sequence.
+         auto it = m_warmStartTransactions.find(kmmRSI);
+-        if (!useWarmStartTEK) {
++        if (!useWarmStartTEK && !(again && it != m_warmStartTransactions.end())) {
+             if (it != m_warmStartTransactions.end())
+                 eraseBytes(it->second.temporaryTEK.data(), it->second.temporaryTEK.size());
+ 
+@@ -2182,12 +2326,18 @@ UInt8Array P25OTARService::write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRS
+         }
+ 
+         if (it != m_warmStartTransactions.end()) {
++            // a resend carries every batch again under new numbers; an answer to an
++            // earlier send is still good, see currentRekeyMN()
+             it->second.pendingRekeyMNs.clear();
++            if (!again)
++                it->second.rekeySendFirstMNs.clear();
++            it->second.rekeySendFirstMNs.push_back(mn);
++            it->second.rekeyBatchCount = (uint8_t)batchCount;
+ 
+             for (size_t batchIndex = 0U; batchIndex < batchCount; ++batchIndex)
+                 it->second.pendingRekeyMNs.push_back((uint16_t)(mn + batchIndex));
+ 
+-            it->second.deadline = monotonicMilliseconds() + WARM_START_TIMEOUT_MS;
++            it->second.deadline = monotonicMilliseconds() + responseTimeoutMs();
+         }
+     }
+ 
+@@ -2218,7 +2368,7 @@ UInt8Array P25OTARService::write_KMM_WarmStart_Command(uint32_t llId, uint32_t k
+     transaction.llId = llId;
+     transaction.rsi = kmmRSI;
+     transaction.warmStartMN = reserveOutboundMessageNumbers(llId);
+-    transaction.deadline = monotonicMilliseconds() + WARM_START_TIMEOUT_MS;
++    transaction.deadline = monotonicMilliseconds() + responseTimeoutMs();
+     transaction.dataLinkIndependent = dataLinkIndependent;
+ 
+     lookups::RadioId ridEntry = m_network->m_ridLookup->find(kmmRSI);
+@@ -2398,7 +2548,7 @@ UInt8Array P25OTARService::write_KMM_ChangeRSI_Command(uint32_t llId, uint32_t k
+         it->second.changeRsiCommandMN = currentSUMN;
+         it->second.resynchronizedMN = initialMN;
+         it->second.changeRsiMACKId = auth.keyId;
+-        it->second.deadline = monotonicMilliseconds() + WARM_START_TIMEOUT_MS;
++        it->second.deadline = monotonicMilliseconds() + responseTimeoutMs();
+     }
+ 
+     m_network->subscriberOperations().start(SubscriberOperationStore::Protocol::P25, SubscriberOperationStore::Kind::KMM_CHANGERSI, llId, 0U);
+diff --git a/src/fne/network/P25OTARService.h b/src/fne/network/P25OTARService.h
+index 18e2d14..7687620 100644
+--- a/src/fne/network/P25OTARService.h
++++ b/src/fne/network/P25OTARService.h
+@@ -198,6 +198,10 @@ namespace network
+             uint16_t changeRsiCommandMN = 0U;               //!< Header MN used by the Change-RSI command.
+             uint16_t resynchronizedMN = 0U;                 //!< New initial inbound/outbound MN carried by Change-RSI.
+             uint16_t changeRsiMACKId = 0U;                  //!< TEK used to authenticate the Change-RSI transaction.
++            uint8_t attempts = 1U;                          //!< Times the message the radio owes an answer to has been sent.
++            std::vector<uint16_t> earlierWarmStartMNs;      //!< MNs of earlier sends of the warm start, still valid to acknowledge.
++            std::vector<uint16_t> rekeySendFirstMNs;        //!< First MN of each send of the Rekey Command, in order.
++            uint8_t rekeyBatchCount = 1U;                   //!< Rekey batches per send.
+         };
+ 
+         network::udp::Socket* m_socket;
+@@ -341,9 +345,21 @@ namespace network
+          * @param additionalResponses Optional container for additional KMM responses.
+          * @returns UInt8Array Buffer containing the processed KMM frame (if any).
+          */
++        /**
++         * @brief Sends the warm start of an open transaction again, with a new message number, when the radio has not answered it.
++         */
++        UInt8Array write_KMM_WarmStart_Again(WarmStartTransaction& transaction, uint32_t* payloadSize);
++        /**
++         * @brief The message number of the current send that an acknowledgment of an earlier send stands for.
++         */
++        static uint16_t currentRekeyMN(const WarmStartTransaction& transaction, uint16_t mn);
++        /**
++         * @brief How long the KMF waits for a radio's answer, in milliseconds.
++         */
++        uint64_t responseTimeoutMs() const;
+         UInt8Array write_KMM_Rekey_Command(uint32_t llId, uint32_t kmmRSI, uint8_t flags, uint32_t* payloadSize,
+             const KMMAuthContext& auth, std::vector<std::vector<uint8_t>>* additionalResponses = nullptr,
+-            bool useWarmStartTEK = false);
++            bool useWarmStartTEK = false, bool again = false);
+ 
+         /**
+          * @brief Builds and records an RK3 Warm-Start transaction.
+diff --git a/src/fne/network/TrafficNetwork.cpp b/src/fne/network/TrafficNetwork.cpp
+index d819b48..f3eada5 100644
+--- a/src/fne/network/TrafficNetwork.cpp
++++ b/src/fne/network/TrafficNetwork.cpp
+@@ -96,6 +96,8 @@ TrafficNetwork::TrafficNetwork(HostFNE* host, const std::string& address, uint16
+     m_kmfWarmStart(true),
+     m_kmfChangeoverAfterRekey(true),
+     m_kmfNullAfterUpdate(true),
++    m_kmfResponseTimeout(30U),
++    m_kmfAttempts(3U),
+     m_kmfDebug(kmfDebug),
+     m_ridLookup(nullptr),
+     m_ridAliasLookup(nullptr),
+@@ -381,6 +383,16 @@ void TrafficNetwork::setOptions(yaml::Node& conf, bool printOptions)
+     m_kmfWarmStart = kmfConf["warmStart"].as<bool>(true);
+     m_kmfChangeoverAfterRekey = kmfConf["changeoverAfterRekey"].as<bool>(true);
+     m_kmfNullAfterUpdate = kmfConf["nullAfterUpdate"].as<bool>(true);
++    m_kmfResponseTimeout = kmfConf["responseTimeout"].as<uint32_t>(30U);
++    if (m_kmfResponseTimeout < 5U)
++        m_kmfResponseTimeout = 5U;
++    if (m_kmfResponseTimeout > 300U)
++        m_kmfResponseTimeout = 300U;
++    m_kmfAttempts = (uint8_t)kmfConf["attempts"].as<uint32_t>(3U);
++    if (m_kmfAttempts < 1U)
++        m_kmfAttempts = 1U;
++    if (m_kmfAttempts > 10U)
++        m_kmfAttempts = 10U;
+ 
+     // scope is intentional
+     {
+@@ -609,6 +621,8 @@ void TrafficNetwork::setOptions(yaml::Node& conf, bool printOptions)
+         LogInfo("    OTAR KMF Warm Start Requests Allowed: %s", m_kmfWarmStart ? "yes" : "no");
+         LogInfo("    OTAR KMF Changeover After Rekey: %s", m_kmfChangeoverAfterRekey ? "yes" : "no");
+         LogInfo("    OTAR KMF Null Command After Update: %s", m_kmfNullAfterUpdate ? "yes" : "no");
++        LogInfo("    OTAR KMF Response Timeout: %u s", m_kmfResponseTimeout);
++        LogInfo("    OTAR KMF Attempts: %u", m_kmfAttempts);
+         LogInfo("    OTAR KMF Peer Request Encrypted: %s", m_kmfEncKeyRequest ? "yes" : "no");
+         if (!m_encryptedTrafficConn && !m_kmfEncKeyRequest) {
+             LogWarning(LOG_MASTER, "Peers can make key requests, but the encrypted traffic connection is not enabled and KMF requests are not encrypted! Key requests will be sent in the clear.");
+diff --git a/src/fne/network/TrafficNetwork.h b/src/fne/network/TrafficNetwork.h
+index e9f64ed..4b9c4bf 100644
+--- a/src/fne/network/TrafficNetwork.h
++++ b/src/fne/network/TrafficNetwork.h
+@@ -448,6 +448,8 @@ namespace network
+         bool m_kmfWarmStart;
+         bool m_kmfChangeoverAfterRekey;
+         bool m_kmfNullAfterUpdate;
++        uint32_t m_kmfResponseTimeout;
++        uint8_t m_kmfAttempts;
+         bool m_kmfDebug;
+ 
+         lookups::RadioIdLookup* m_ridLookup;
+diff --git a/src/host/p25/Control.cpp b/src/host/p25/Control.cpp
+index 9c8920d..b55b2b5 100644
+--- a/src/host/p25/Control.cpp
++++ b/src/host/p25/Control.cpp
+@@ -330,6 +330,20 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
+ 
+     m_tduPreambleCount = p25Protocol["tduPreambleCount"].as<uint32_t>(8U);
+ 
++    // confirmed data over the air: preamble, and how hard to try (protocols.p25.data)
++    yaml::Node dataConf = p25Protocol["data"];
++    uint32_t leadInMs = dataConf["leadInMs"].as<uint32_t>(250U);
++    if (leadInMs > 2000U)
++        leadInMs = 2000U;
++    uint32_t resendWait = dataConf["resendWait"].as<uint32_t>(12U);
++    if (resendWait > 120U)
++        resendWait = 120U;
++    uint32_t resendAttempts = dataConf["resendAttempts"].as<uint32_t>(4U);
++    if (resendAttempts > 20U)
++        resendAttempts = 20U;
++    const bool resendWhole = dataConf["resendWhole"].as<bool>(false);
++    m_data->setRetryOptions(leadInMs, resendWait * 1000U, (uint8_t)resendAttempts, resendWhole);
++
+     yaml::Node rfssConfig = systemConf["config"];
+     m_control->m_patchSuperGroup = (uint32_t)::strtoul(rfssConfig["pSuperGroup"].as<std::string>("FFFE").c_str(), NULL, 16);
+     m_control->m_announcementGroup = (uint32_t)::strtoul(rfssConfig["announcementGroup"].as<std::string>("FFFE").c_str(), NULL, 16);
+@@ -579,6 +593,7 @@ void Control::setOptions(yaml::Node& conf, const std::string cwCallsign, const :
+     if (printOptions) {
+         LogInfo("    Silence Threshold: %u (%.1f%%)", m_voice->m_silenceThreshold, float(m_voice->m_silenceThreshold) / 12.33F);
+         LogInfo("    Frame Loss Threshold: %u", m_frameLossThreshold);
++        LogInfo("    Data Lead-In: %u ms, Resend Wait: %u s, Resend Attempts: %u, Resend Whole: %s", leadInMs, resendWait, resendAttempts, resendWhole ? "yes" : "no");
+ 
+         if (m_enableControl) {
+             LogInfo("    Ack Requests: %s", m_ackTSBKRequests ? "yes" : "no");
+diff --git a/src/host/p25/packet/Data.cpp b/src/host/p25/packet/Data.cpp
+index e878786..006f3c5 100644
+--- a/src/host/p25/packet/Data.cpp
++++ b/src/host/p25/packet/Data.cpp
+@@ -29,6 +29,8 @@ using namespace p25::sndcp;
+ using namespace p25::packet;
+ 
+ #include <cassert>
++#include <algorithm>
++#include <chrono>
+ #include <cstring>
+ 
+ // ---------------------------------------------------------------------------
+@@ -175,7 +177,7 @@ bool Data::process(uint8_t* data, uint32_t len)
+                         uint32_t retryLlId = m_rfAssembler->dataHeader.getLLId();
+                         auto retry = m_retryPDUState.find(retryLlId);
+                         if (retry != m_retryPDUState.end() && retry->second.bitLength > 0U && !retry->second.data.empty()) {
+-                            if (retry->second.retryCount < MAX_PDU_RETRY_CNT) {
++                            if (retry->second.retryCount < m_resendAttempts) {
+                                 m_p25->writeRF_Preamble();
+                                 retryRF_PDU(retry->second, retryLlId);
+                                 retry->second.retryCount++;
+@@ -272,6 +274,10 @@ bool Data::process(uint8_t* data, uint32_t len)
+                 m_rfPduUserDataLength = m_rfAssembler->getUserDataLength();
+                 m_rfAssembler->getUserData(m_rfPduUserData);
+ 
++                // a radio that sends a packet of its own has moved past what it owed an answer to;
++                // an APX NEXT answers a key message with the next one and no acknowledgment
++                m_retryPDUState.erase(m_rfAssembler->getExtendedAddress() ? m_rfAssembler->dataHeader.getSrcLLId() : m_rfAssembler->dataHeader.getLLId());
++
+                 // never expose a partially decoded or CRC-invalid confirmed packet to
+                 // registration, routing, or the IP side -- keep the blocks that did
+                 // arrive, and list the missing ones in the response
+@@ -690,11 +696,54 @@ void Data::writeNet_PDU_User(data::DataHeader& dataHeader, bool extendedAddress,
+ 
+ /* Updates the processor by the passed number of milliseconds. */
+ 
++/* How hard to try to get a confirmed packet to a radio over the air. */
++
++void Data::setRetryOptions(uint32_t leadInMs, uint32_t resendWaitMs, uint8_t resendAttempts, bool resendWhole)
++{
++    m_leadInMs = leadInMs;
++    m_resendWaitMs = resendWaitMs;
++    m_resendAttempts = resendAttempts;
++    m_resendWhole = resendWhole;
++}
++
++static uint64_t dataMonotonicMs()
++{
++    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
+ void Data::clock(uint32_t ms)
+ {
+     PendingPDU pending;
+     bool dispatchPending = false;
+ 
++    // a radio that has said nothing about a confirmed packet gets the whole packet
++    // again; a radio that answered with a packet of its own, or acknowledged, is gone
++    // from here already
++    if (m_resendWaitMs > 0U && !m_retryPDUState.empty()) {
++        const uint64_t now = dataMonotonicMs();
++        for (auto it = m_retryPDUState.begin(); it != m_retryPDUState.end();) {
++            RetryPDUState& retry = it->second;
++            if (!retry.waiting || retry.sentAt == 0U || now - retry.sentAt < m_resendWaitMs || retry.data.empty()) {
++                ++it;
++                continue;
++            }
++
++            const uint32_t total = (retry.bitLength - P25_PREAMBLE_LENGTH_BITS) / P25_PDU_FEC_LENGTH_BITS - 1U;
++            if (retry.retryCount < m_resendAttempts) {
++                retry.retryCount++;
++                retry.sentAt = now;
++                LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, no answer from %u in %u s, resending all %u blocks, attempt = %u", it->first, m_resendWaitMs / 1000U, total, retry.retryCount);
++                m_p25->writeRF_Preamble();
++                queueRF_PDU(retry.data.data(), retry.bitLength, false, true, it->first, false);
++                ++it;
++            }
++            else {
++                LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, no answer from %u after %u sends, giving up", it->first, (uint32_t)retry.retryCount + 1U);
++                it = m_retryPDUState.erase(it);
++            }
++        }
++    }
++
+     // scope is intentional
+     {
+         std::lock_guard<std::mutex> lock(m_pduPacingMutex);
+@@ -879,6 +928,10 @@ Data::Data(Control* p25, bool dumpPDUData, bool repeatPDU, bool debug, bool verb
+     m_netDataBlockCnt(0U),
+     m_netTotalBlocks(0U),
+     m_retryPDUState(),
++    m_leadInMs(250U),
++    m_resendWaitMs(12000U),
++    m_resendAttempts(MAX_PDU_RETRY_CNT),
++    m_resendWhole(false),
+     m_pendingPDUs(),
+     m_pduPacingRemainingMs(0U),
+     m_pduPacingMutex(),
+@@ -1067,7 +1120,7 @@ void Data::retryRF_PDU(RetryPDUState& retry, uint32_t llId)
+     ::memset(block, 0x00U, P25_PDU_FEC_LENGTH_BYTES);
+     Utils::getBitRange(retry.data.data(), block, P25_PREAMBLE_LENGTH_BITS, P25_PDU_FEC_LENGTH_BITS);
+ 
+-    if (missing.empty() || missing.size() == total || stuck || !header.decode(block)) {
++    if (m_resendWhole || missing.empty() || missing.size() == total || stuck || !header.decode(block)) {
+         LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, resending all %u blocks, llId = %u, attempt = %u", total, llId, retry.retryCount + 1U);
+         queueRF_PDU(retry.data.data(), retry.bitLength, false, true, llId, false);
+         return;
+@@ -1287,12 +1340,14 @@ bool Data::writeRF_PDU(const uint8_t* pdu, uint32_t bitLength, bool imm, bool ac
+ 
+     m_p25->writeRF_TDU(true, imm);
+ 
+-    for (uint8_t i = 0U; i < 5U; i++) {
++    // a simplex radio has just switched to receive: give it the alternating symbol
++    // preamble to lock on to, not a run of one symbol, for protocols.p25.data.leadInMs
++    // (one frame is 25 bytes, 200 bits, 20.8 ms on the air)
++    const uint32_t leadFrames = m_p25->m_duplex ? 5U : std::max(1U, (m_leadInMs * 48U + 999U) / 1000U);
++    for (uint32_t i = 0U; i < leadFrames; i++) {
+         if (m_p25->m_duplex) {
+             m_p25->writeRF_Nulls();
+         } else {
+-            // a simplex radio has just switched to receive: give it the alternating
+-            // symbol preamble to lock on to, not a run of one symbol
+             uint8_t lead[27U];
+             ::memset(lead, 0x77U, sizeof(lead));
+             lead[0U] = modem::TAG_DATA;
+@@ -1313,8 +1368,15 @@ bool Data::writeRF_PDU(const uint8_t* pdu, uint32_t bitLength, bool imm, bool ac
+         retry.retryCount = 0U;
+         retry.sameCount = 0U;
+         retry.missing.clear();
++        retry.sentAt = dataMonotonicMs();
++        retry.waiting = true;
+     } else if (ackRetry) {
+         LogInfoEx(LOG_RF, P25_PDU_STR ", OSP, ack retry, bitLength = %u", bitLength);
++        auto retry = m_retryPDUState.find(retryLlId);
++        if (retry != m_retryPDUState.end()) {
++            retry->second.sentAt = dataMonotonicMs();
++            retry->second.waiting = true;
++        }
+     }
+ 
+     // generate Sync
+diff --git a/src/host/p25/packet/Data.h b/src/host/p25/packet/Data.h
+index ac2e704..29e151d 100644
+--- a/src/host/p25/packet/Data.h
++++ b/src/host/p25/packet/Data.h
+@@ -113,6 +113,14 @@ namespace p25
+              * @param ms Number of milliseconds.
+              */
+             void clock(uint32_t ms);
++            /**
++             * @brief How hard to try to get a confirmed packet to a radio over the air.
++             * @param leadInMs Preamble before each outbound packet on a simplex site, in milliseconds.
++             * @param resendWaitMs How long to wait for any answer before the whole packet is sent again.
++             * @param resendAttempts How many times a packet is sent again before it is given up on.
++             * @param resendWhole Answer a request for missing blocks with the whole packet.
++             */
++            void setRetryOptions(uint32_t leadInMs, uint32_t resendWaitMs, uint8_t resendAttempts, bool resendWhole);
+ 
+             /** @name SNDCP Helper Routines */
+             /**
+@@ -175,8 +183,20 @@ namespace p25
+                  * @brief Number of times in a row it listed the same ones.
+                  */
+                 uint8_t sameCount = 0U;
++                /**
++                 * @brief When the packet, or part of it, last went out.
++                 */
++                uint64_t sentAt = 0U;
++                /**
++                 * @brief Still waiting for the radio to say anything about it.
++                 */
++                bool waiting = false;
+             };
+             std::unordered_map<uint32_t, RetryPDUState> m_retryPDUState;
++            uint32_t m_leadInMs;
++            uint32_t m_resendWaitMs;
++            uint8_t m_resendAttempts;
++            bool m_resendWhole;
+ 
+             /**
+              * @brief Structure holding a received PDU while the radio sends its bad blocks again.

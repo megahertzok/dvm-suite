@@ -28,20 +28,25 @@ OTAR = [
     (r'KMF-initiated rekey, RSI = (?P<rid>\d+)', 'request', 'ok', 'The KMF asked the radio to rekey', ''),
     (r'UNABLE_TO_DECRYPT.*llId = (?P<rid>\d+)', 'decrypt', 'fail', 'Radio says it cannot decrypt',
      'Its keys are stale or missing. A rekey is queued for the next time it is heard, or request one from the radio now.'),
-    (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+)', 'warm', 'wait', 'Warm start sent, waiting on the radio', ''),
+    (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+), again, attempt = (?P<why>\d+/\d+)', 'warm', 'wait', 'No answer. Warm start sent again ({why}), waiting on the radio', ''),
+    (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+)\b(?!, again)', 'warm', 'wait', 'Warm start sent, waiting on the radio', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$20', 'warm', 'ok', 'Radio answered the warm start', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$1E', 'ack', 'ok', 'Radio answered the rekey', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), algId = \$\w+, kId = \$(?P<kid>\w+), status = \$00', 'key', 'ok', 'Key {kid} accepted', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), algId = \$\w+, kId = \$(?P<kid>\w+), status = \$\w+ \((?P<why>.*?)\)\s*$', 'key', 'fail', 'Key {kid} rejected: {why}',
      'If it says failed to decrypt, the UKEK is right but the DVM build is old. Open Updates and build it.'),
-    (r'REKEY_CMD \(Rekey Command\), llId = \d+, kId = \$(?P<kid>\w+), RSI = (?P<rid>\d+), batch = (?P<why>\d+/\d+), keyCount = (?P<n>\d+)', 'send', 'wait',
+    (r'REKEY_CMD \(Rekey Command\), llId = \d+, kId = \$(?P<kid>\w+), RSI = (?P<rid>\d+), batch = \d+/\d+, keyCount = (?P<n>\d+), moreToFollow = \d, again, attempt = (?P<why>\d+/\d+)', 'send', 'wait',
+     'No confirmation. Sent {n} key(s) again ({why}), waiting on the radio', ''),
+    (r'(?!.*, again)REKEY_CMD \(Rekey Command\), llId = \d+, kId = \$(?P<kid>\w+), RSI = (?P<rid>\d+), batch = (?P<why>\d+/\d+), keyCount = (?P<n>\d+)', 'send', 'wait',
      'Sent {n} key(s), waiting on the radio', ''),
     (r'CHANGEOVER_CMD.*RSI = (?P<rid>\d+)', 'change', 'wait', 'Told the radio to switch to the new keys', ''),
     (r'CHANGEOVER_RSP.*llId = (?P<rid>\d+)', 'change', 'ok', 'Radio switched to the new keys', ''),
     (r'NULL_CMD \(Null Command\), update complete.*RSI = (?P<rid>\d+)', 'done', 'ok', 'Told the radio the update is over', ''),
-    (r'Warm-Start acknowledgment timed out; beginning Rekey, RSI = (?P<rid>\d+)', 'warm', 'fail', 'No answer to the warm start in 30 seconds',
+    (r'Warm-Start acknowledgment timed out; sending it again, RSI = (?P<rid>\d+), attempt = (?P<why>\d+/\d+)', 'warm', 'wait', 'No answer. Warm start sent again ({why}), waiting on the radio', ''),
+    (r'Rekey acknowledgment timed out; sending the Rekey Command again, RSI = (?P<rid>\d+), attempt = (?P<why>\d+/\d+)', 'send', 'wait', 'No confirmation. Sent the keys again ({why}), waiting on the radio', ''),
+    (r'Warm-Start acknowledgment timed out; beginning Rekey, RSI = (?P<rid>\d+)', 'warm', 'fail', 'No answer to the warm start',
      'The radio may not be hearing the hotspot. Check signal and tuning, and check the UKEK matches.'),
-    (r'rekey transaction timed out, RSI = (?P<rid>\d+)', 'ack', 'fail', 'No confirmation from the radio in 30 seconds',
+    (r'rekey transaction timed out, RSI = (?P<rid>\d+)', 'ack', 'fail', 'No confirmation from the radio',
      'Check signal and tuning, then try again. If the temporary key was accepted, the UKEK is right. A radio that took every block and said nothing '
      'dropped the message as a replay: DVM programs before build 10 count from 3 again after an FNE restart. Leave Warm start on until the update.'),
     (r'no common AES TEK available for MAC, RSI = (?P<rid>\d+)', 'send', 'fail', 'No AES-256 voice key to send',
@@ -71,6 +76,8 @@ OTAR = [(re.compile(p), a, b, c, d) for p, a, b, c, d in OTAR]
 LOST = [
     (r'OSP, resending (?:all (?P<all>\d+) blocks|blocks (?P<some>[\d ]+) of (?P<of>\d+)), llId = (?P<rid>\d+), attempt = (?P<n>\d+)', 'resend', 'wait'),
     (r'OSP ACK RETRY, llId = (?P<rid>\d+), exceeded retries', 'resend', 'fail'),
+    (r'OSP, no answer from (?P<rid>\d+) in (?P<secs>\d+) s, resending all (?P<all>\d+) blocks, attempt = (?P<n>\d+)', 'resend', 'wait'),
+    (r'OSP, no answer from (?P<rid>\d+) after (?P<n>\d+) sends, giving up', 'resend', 'fail'),
     (r'asking for blocks (?P<some>[\d ]+) of (?P<of>\d+) again, llId = (?P<rid>\d+)', 'ask', 'wait'),
     (r'got blocks (?P<some>[\d ]+|\(none\)) again, llId = (?P<rid>\d+)', 'ask', 'ok'),
 ]
@@ -321,8 +328,12 @@ class Events:
             if not s or any(x['id'] == 'key' for x in s.steps):
                 return
             some = (g.get('some') or '').split()
-            if sid == 'resend' and state == 'wait':
+            if sid == 'resend' and state == 'wait' and g.get('secs'):
+                title = 'Radio said nothing for %s s. Sent the whole message again, try %s' % (g['secs'], g['n'])
+            elif sid == 'resend' and state == 'wait':
                 title = ('Radio missed %d of %s blocks. Sent just those again' % (len(some), g['of']) if some else 'Radio missed blocks. Sent all %s again' % g['all']) + ', try ' + g['n']
+            elif sid == 'resend' and g.get('n'):
+                title = 'Radio said nothing after %s sends. Gave up on this message' % g['n']
             elif sid == 'resend':
                 title = 'Radio still missed blocks after the last try'
             else:

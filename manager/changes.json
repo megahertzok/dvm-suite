@@ -2,6 +2,29 @@
  "about": "What each version brought, newest first. Raise n by one. 'programs' n is FIXES in dvm-job. 'in' lists what has to be updated: fne, host, bridge, patch.",
  "programs": [
   {
+   "n": 11,
+   "date": "2027-01-02",
+   "in": [
+    "fne",
+    "host"
+   ],
+   "matters": "Yes, if a radio stalls partway through a rekey. An APX NEXT did.",
+   "items": [
+    [
+     "New",
+     "The KMF sends the warm start again, then the Rekey Command again, when the radio does not answer, before it gives up: master.kmf.attempts (3) times in all, master.kmf.responseTimeout (30) seconds each. An answer to any of the sends counts. The released KMF sent each once."
+    ],
+    [
+     "New",
+     "dvmhost sends a confirmed packet again by itself when the radio has said nothing for protocols.p25.data.resendWait seconds (12), up to resendAttempts (4) times, and can answer a request for missing blocks with the whole packet (resendWhole). The preamble before each packet on a simplex site is protocols.p25.data.leadInMs (250; it was a fixed 104)."
+    ],
+    [
+     "Better",
+     "A radio that answers a key message with the next message, and no acknowledgment, as an APX NEXT does, is not sent the first message again."
+    ]
+   ]
+  },
+  {
    "n": 10,
    "date": "2027-01-02",
    "in": [
@@ -144,6 +167,21 @@
   }
  ],
  "manager": [
+  {
+   "n": 9,
+   "date": "2027-01-02",
+   "programs": 11,
+   "items": [
+    [
+     "New",
+     "Keep trying, on Key settings: how long the KMF waits, how many times each message is sent, the lead-in and resend rules of the site, and a timer: a rekey that fails goes on the queue by itself and is tried again every 10 minutes (your number) up to 48 times, as well as whenever the radio is heard. The Radios page shows the count."
+    ],
+    [
+     "Better",
+     "The Rekeying ladder shows each resend: \"Sent it again (2/3)\", \"Radio said nothing for 12 s. Sent the whole message again, try 1\"."
+    ]
+   ]
+  },
   {
    "n": 8,
    "date": "2027-01-02",

@@ -8,7 +8,7 @@ from . import control, yamlform
 from .base import UserError, _int
 from .rest import RestError
 
-RETRY_GAP = 600          # Motorola's KMF offers a radio one retry per 10 minutes, once it is heard
+RETRY_GAP = 600          # Motorola's KMF offers a radio one retry per 10 minutes, once it is heard; settings['retryMinutes'] overrides it
 COMMANDS = {'check': 'Radio check', 'page': 'Call alert', 'monitor': 'Radio monitor', 'inhibit': 'Inhibit', 'uninhibit': 'Uninhibit', 'status-query': 'Status query', 'rekey': 'Rekey'}
 # what DVM's REST API calls each one
 REST_NAMES = {'monitor': 'radio-monitor'}
@@ -221,6 +221,9 @@ class Fleet:
         with self.lock:
             p = self.pending().setdefault(str(rid), dict(since=time.time(), tries=0, last=0))
             p['why'] = why
+            if p.pop('gaveUp', None):
+                # asked again after the tries ran out: start counting over
+                p.update(tries=0, last=0); p.pop('error', None)
             self.save_settings()
 
     def cancel_rekey(self, rid):
@@ -244,22 +247,47 @@ class Fleet:
                     self.cancel_rekey(rid)
                 elif step == 'decrypt':
                     self.queue_rekey(rid, 'The radio said it could not decrypt')
-                elif state == 'fail' and step in ('resend', 'ask', 'timeout', 'warm', 'send'):
+                elif state == 'fail' and step in ('resend', 'ask', 'timeout', 'warm', 'send', 'ack', 'auth', 'change', 'tempkey'):
                     self.queue_rekey(rid, 'The last rekey did not finish')
         except Exception:
             traceback.print_exc()
+
+    def retry_gap(self):
+        return 60 * int(self.settings.get('retryMinutes', 10) or 10)
 
     def _heard(self, rid, peer):
         p = self.pending().get(str(rid))
         if not p or not self.has_ekc():
             return
         now = time.time()
-        if now - p.get('last', 0) < RETRY_GAP:
+        if now - p.get('last', 0) < self.retry_gap() or self._rekeying(rid, now):
             return
         p.update(last=now, tries=p.get('tries', 0) + 1)
         self.save_settings()
         # the call has just ended; give the radio a moment to drop back to receive
         threading.Timer(2.0, self._fire_rekey, args=(rid, peer)).start()
+
+    def _rekeying(self, rid, now):
+        """A rekey for this radio is under way right now."""
+        s = next((x for x in reversed(self.events.sessions) if x.rid == rid), None)
+        return bool(s) and s.result(now) == 'wait' and now - s.updated < 90
+
+    def keep_trying(self):
+        """Once a minute: a queued radio is tried again on the timer, not only when it is heard, until it
+        takes its keys, the tries run out, or somebody stops waiting."""
+        if not self.has_ekc():
+            return
+        now, limit = time.time(), int(self.settings.get('retryMax', 48) or 48)
+        for rid, p in list(self.pending().items()):
+            if p.get('tries', 0) >= limit:
+                if not p.get('gaveUp'):
+                    p['gaveUp'] = now; p['error'] = 'Tried %d times. Stopped; press Rekey now to go on.' % p['tries']; self.save_settings()
+                continue
+            if now - p.get('last', 0) < self.retry_gap() or self._rekeying(int(rid), now):
+                continue
+            heard = self.events.radios.get(int(rid), {})
+            p.update(last=now, tries=p.get('tries', 0) + 1); self.save_settings()
+            self._fire_rekey(int(rid), heard.get('peer'))
 
     def _fire_rekey(self, rid, peer):
         try:

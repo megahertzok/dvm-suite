@@ -229,6 +229,36 @@ try:
     ok('a radio heard again gets the warm start by itself', until(lambda: heard('warm clear'), 15), (api('commands'), [x['text'] for x in seen('KMM')[-3:]], open(T + '/out').read()[-1500:]))
     api('radios/bulk', rids=[48207], action='unqueue'); ok('and it can be called off', not api('radios')['radios'][0].get('pending'))
 
+    # ---- a radio that answers nothing: the site sends the packet again, the KMF sends the message again, then the page queues it
+    ups = len(seen('Host is up and running'))
+    r = api('network/kmf', enable=True, overIp=False, rsi=9999999, warmStart=True, changeover=True, debug=False, responseTimeout=10, attempts=2, leadInMs=400, resendWait=3, resendAttempts=1, resendWhole=True, retryMinutes=1, retryMax=3)
+    ok('the retry settings save', r == {}, r); until(lambda: len(seen('Host is up and running')) > ups, 90); until(link, 60); time.sleep(3)
+    k2 = api('network')['kmf']; ok('and read back, KMF and site', (k2['responseTimeout'], k2['attempts'], k2['leadInMs'], k2['resendWait'], k2['resendWhole'], k2['retryMinutes']) == (10, 2, 400, 3, True, 1), k2)
+    hat.sent.clear(); api('radios/command', command='rekey', rid=48207)
+    w4 = until(lambda: heard('warm clear'), 15); ok('a warm start goes out', w4 and w4['mn'], w4)
+    ok('the lead-in is as long as asked: 400 ms is 20 frames of sync', until(lambda: len([f for f in hat.sent if f == b'\x77' * 25]) >= 20, 5), len([f for f in hat.sent if f == b'\x77' * 25]))
+    ok('the radio says nothing, so the site sends the whole packet again by itself', until(lambda: seen('no answer from 48207 in 3 s, resending all 5 blocks, attempt = 1'), 10), [x['text'] for x in seen('no answer')])
+    warms = lambda: [x for x in (air('open', f.hex(), ukek) for f in list(hat.sent) if len(f) > 27 and len(set(f)) > 1) if x.startswith('warm')]
+    ok('and it is the same warm start, twice on the air', until(lambda: len(warms()) >= 2, 5) and warms()[0] == warms()[1], warms())
+    ok('then gives up on that packet, after the one resend allowed', until(lambda: seen('no answer from 48207 after 2 sends, giving up'), 10))
+    ok('the KMF sends the warm start again, with a new number and the same temporary key', until(lambda: seen('Warm-Start acknowledgment timed out; sending it again, RSI = 48207, attempt = 2/2'), 12) and until(lambda: len({w.split('mn=')[1].split()[0] for w in warms()}) >= 2, 10) and len({w.split('kid=')[1].split()[0] for w in warms()}) == 1, warms())
+    ok('the ladder says so', until(lambda: any('sent again (2/2)' in s['title'].lower() for r in api('rekeys')['rekeys'] for s in r['steps']), 5), api('rekeys')['rekeys'][-1]['steps'])
+    hat.sent.clear(); w5 = until(lambda: heard('warm clear'), 15)
+    time.sleep(1); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 7, w5['key'], w5['kid'], 0x20, w5['mn'], w5['kid'], 0)))
+    v5 = until(lambda: heard('rekey encrypted', w5['key']), 15); ok('an answer to the second warm start is taken, and the keys follow', v5 and v5['key'] == '5A' * 32, [x['text'] for x in seen('KMM')[-4:]])
+    ok('no answer to the keys: the KMF sends the Rekey Command again', until(lambda: seen('Rekey acknowledgment timed out; sending the Rekey Command again, RSI = 48207, attempt = 2/2'), 15))
+    v6 = until(lambda: [x for x in [heard('rekey encrypted', w5['key'])] if x and x['mn'] != v5['mn']], 10)
+    time.sleep(1); hat.hear(bytes.fromhex(air('ack', 48207, 0x293, 8, w5['key'], w5['kid'], 0x1E, v5['mn'], 1001, 0)))
+    ok('an answer to the first send of the keys still counts', until(lambda: seen('CHANGEOVER_CMD') and api('rekeys')['rekeys'][-1]['steps'] and any(s['id'] == 'key' and s['state'] == 'ok' for s in api('rekeys')['rekeys'][-1]['steps']), 15), api('rekeys')['rekeys'][-1]['steps'])
+    # and a rekey that never gets anywhere goes on the queue and is tried again on the timer
+    hat.sent.clear(); api('radios/command', command='rekey', rid=48207)
+    ok('a rekey nobody answers is queued by itself', until(lambda: api('radios')['radios'][0].get('pending'), 60), api('radios')['radios'][0])
+    ok('and tried again on the timer, with the count on the page', until(lambda: (api('radios')['radios'][0].get('pending') or {}).get('tries', 0) >= 1, 150), api('radios')['radios'][0].get('pending'))
+    api('radios/bulk', rids=[48207], action='unqueue')
+    ups = len(seen('Host is up and running'))
+    r = api('network/kmf', enable=True, overIp=False, rsi=9999999, warmStart=True, changeover=True, debug=False, responseTimeout=30, attempts=3, leadInMs=250, resendWait=12, resendAttempts=4, resendWhole=False, retryMinutes=10, retryMax=48)
+    until(lambda: len(seen('Host is up and running')) > ups, 90); until(link, 60); time.sleep(3)
+
     # ---- the rest of a rekey over IP, through the same board
     packets = lambda: [x for x in (air('read', f.hex()) for f in list(hat.sent) if len(f) > 27 and len(set(f)) > 1) if x.startswith('fmt')]
     if os.path.exists('/dev/net/tun') and os.geteuid() == 0:
