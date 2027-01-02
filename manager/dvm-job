@@ -152,7 +152,7 @@ def newer(k):
     top = max([c.get('n', 0) for c in now.get(k, [])] or [0])
     return [c for c in then.get(k, []) if c.get('n', 0) > top]
 ch = [l.strip()[:200] for l in open('/var/log/dvm-job/changes', errors='replace') if l.strip()]
-json.dump(dict(at=time.time(), new=new, update=bool(ch) or not have, changes=ch, new=newer('manager'), programs=newer('programs'), upstream=bool(dvm and dvm != ours)), open('/var/log/dvm-job/updates.json', 'w'))
+json.dump(dict(at=time.time(), latest=new, update=bool(ch) or not have, changes=ch, new=newer('manager'), programs=newer('programs'), upstream=bool(dvm and dvm != ours)), open('/var/log/dvm-job/updates.json', 'w'))
 print('%d change%s' % (len(ch), '' if len(ch) == 1 else 's') if ch else 'Up to date')
 PY
 }
