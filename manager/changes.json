@@ -29,6 +29,7 @@
     ["New", "Applications: add or remove DVM-FNE, DVM-Host, DVM-EKC, DVM-Bridge and DVM-Patch one at a time. Key management is now optional."],
     ["New", "DVM Center: any machine can be promoted to manage the others. It replaces what was called the suite. Machines that already joined stay joined."],
     ["New", "Remote access at your own web address, with passkeys."],
+    ["Better", "When a radio says it has no UKEK, the Rekeying page says so, and how to fix it."],
     ["Better", "Every DEC and HEX number sits in its own labeled pill."],
     ["Better", "Saving a key while the FNE is still starting waits for it, instead of showing an error."]]},
   {"n": 3, "date": "2027-01-01", "programs": 6,

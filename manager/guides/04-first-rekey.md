@@ -61,6 +61,7 @@ Motorola's guides say a failed rekey gives a bad-key tone and **Rekey fail**. Th
 | The temporary key is rejected | The UKEK does not match | Show the load sheet and load it again |
 | The temporary key is accepted, then the voice key fails to decrypt | The DVM build is old | **Updates**, then **Update and restart** |
 | The key is accepted, but the radio never switches | DVM programs older than build 6 never sent that message | **Updates**, then **Update and restart** |
+| Radio asked, but says it has no UKEK | The UKEK was erased from the radio, or never loaded | Load it again from the load sheet, then read the radio back to check CKR 61440 dec (F000 hex) is there |
 | The radio says denied, and the KMF has no UKEK | No UKEK for that radio ID | **Radios**, **Manage**, **New UKEK**, then load it |
 | Ran out of time while blocks were being lost | Weak signal partway | Stand 10 to 20 feet away with both antennas on, get errors under 1%, and retry |
 

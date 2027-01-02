@@ -39,6 +39,8 @@ if __name__ == '__main__':
     s = go(good(1)[:2], 100); assert s[0]['result'] == 'stalled', s
     s = go(good(1)[:2], 2); assert s[0]['result'] == 'wait', s
     s = go([good(7)[0], (0, 'I', K + 'HELLO (Hello), no UKEK found for rekey request, llId = 7')]); assert s[0]['result'] == 'fail' and 'UKEK' in s[0]['steps'][-1]['title'], s
+    s = go([(0, 'I', K + 'HELLO (Hello), llId = 7, flag = $02 (rekey requested with no UKEK), auth = 0, MN = 0'), (0, 'I', K + 'HELLO (Hello), rekey request denied, llId = 7')])
+    assert s[0]['result'] == 'fail' and len(s[0]['steps']) == 1 and 'no UKEK' in s[0]['steps'][0]['title'] and 'load it again' in s[0]['steps'][0]['fix'], s
     s = go([(0, 'I', K + 'HELLO (Hello), rekey denied; RID 7 not rekeyable')]); assert s[0]['rid'] == 7 and s[0]['result'] == 'fail', s
     s = go(good(7) + [(a + 9, b, c) for a, b, c in good(7)], 20); assert [x['result'] for x in s] == ['ok', 'ok'], s
     s = go(good(7)[:2] + [(8, 'W', 'P25, KMM (Key Management Message), Warm-Start acknowledgment timed out; beginning Rekey, RSI = 7')], 20); assert s[0]['result'] == 'fail', s

@@ -22,6 +22,8 @@ OTAR = [
     (r'rekey denied; RID (?P<rid>\d+) not rekeyable', 'allowed', 'fail', 'Radio is not allowed to rekey', 'Turn on "Can rekey" for it under Radios.'),
     (r'no UKEK found for rekey request, llId = (?P<rid>\d+)', 'ukek', 'fail', 'KMF has no UKEK for this radio',
      'Add a UKEK for this radio ID under Keys, then load the same key into the radio with your keyloader.'),
+    (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$02', 'request', 'fail', 'Radio asked, but says it has no UKEK',
+     'The UKEK is not in the radio any more, or never was. Open Radios, Manage, Show load sheet, and load it again with your keyloader. Erasing the keys in the radio erases its UKEK too.'),
     (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$\w+ \((?P<why>.*?)\), auth = (?P<auth>\d)', 'request', 'ok', 'Radio asked for a rekey', ''),
     (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+)', 'warm', 'wait', 'Warm start sent, waiting on the radio', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$20', 'warm', 'ok', 'Radio answered the warm start', ''),
@@ -226,6 +228,9 @@ class Events:
             s = self._session(rid, at)
             if sid == 'request' and any(x['id'] != 'request' for x in s.steps):
                 s = self._session(rid, at, new=True)
+            if sid == 'allowed' and s.steps and s.steps[-1]['id'] == 'request' and s.steps[-1]['state'] == 'fail':
+                s.raw.append(text)
+                return                                    # refused because the radio has no UKEK, already said
             if sid == 'key' and not any(x['id'] == 'ack' for x in s.steps):
                 # the warm start answer carries a status for its throwaway key
                 sid, title = 'tempkey', 'Temporary key accepted' if state == 'ok' else 'Radio rejected it: {why}'
