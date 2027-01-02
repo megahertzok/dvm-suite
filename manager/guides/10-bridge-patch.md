@@ -23,7 +23,7 @@ Think before you patch an encrypted talkgroup to a clear one. Everything said on
 
 ## Check it
 
-- **Network**, then **Sites**, should list BRIDGE or PATCH as connected.
+- **Talkgroups and sites**, then **Sites**, should list BRIDGE or PATCH as connected.
 - **Log** can show just that program.
 
 Encryption here needs the FNE on the same machine, because that is where the keys are.

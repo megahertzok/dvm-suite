@@ -8,7 +8,7 @@ FIXES=6   # raise this when fixes/ changes, here and in dvmm/jobs.py
 HERE=$(cd "$(dirname "$0")" && pwd)
 ALL='dvmfne dvmhost dvmbridge dvmpatch'
 JOB=${1:-}; BIN=/opt/dvm/bin; WORK=/var/lib/dvm-build
-case $JOB in install|uart|reboot|firmware|check|manager) ;; *) echo "unknown job" >&2; exit 2 ;; esac
+case $JOB in install|uart|reboot|firmware|check|manager|tunnel-on|tunnel-off) ;; *) echo "unknown job" >&2; exit 2 ;; esac
 install -d -m 755 /var/log/dvm-job
 exec > "/var/log/dvm-job/$JOB.log" 2>&1
 trap 'rc=$?; if [ $rc = 0 ]; then echo "JOB OK"; else echo "JOB FAILED ($rc)"; fi' EXIT
@@ -165,6 +165,33 @@ manager_job() {
   rm -f /var/log/dvm-job/updates.json
 }
 
+# Remote access. The web page leaves the token, and only root and the tunnel can read it after that.
+tunnel_on() {
+  STEPS=3; local t
+  step "Getting cloudflared from Cloudflare"
+  if ! command -v cloudflared >/dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get install -y -q curl ca-certificates
+    install -d -m 755 /usr/share/keyrings
+    curl -fsSL https://pkg.cloudflare.com/cloudflare-public-v2.gpg -o /usr/share/keyrings/cloudflare-public-v2.gpg
+    echo "deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main" > /etc/apt/sources.list.d/cloudflared.list
+    apt-get update -q; apt-get install -y -q cloudflared
+  fi
+  step "Saving the token"
+  if [ -f /etc/dvm/tunnel.token ] && [ ! -L /etc/dvm/tunnel.token ]; then
+    t=$(head -c 4000 /etc/dvm/tunnel.token | tr -d '[:space:]')
+    [[ $t =~ ^eyJ[A-Za-z0-9_=-]{40,}$ ]] || { echo "That is not a tunnel token."; exit 1; }
+    install -d -m 700 /etc/dvm-tunnel
+    (umask 077; printf '%s\n' "$t" > /etc/dvm-tunnel/token)
+    rm -f /etc/dvm/tunnel.token
+  fi
+  [ -s /etc/dvm-tunnel/token ] || { echo "There is no saved token."; exit 1; }
+  step "Connecting"
+  systemctl enable -q dvm-tunnel
+  systemctl restart dvm-tunnel || { journalctl -u dvm-tunnel -n 15 --no-pager -o cat || true; echo "The tunnel did not connect. Check the token."; exit 1; }
+  echo "Connected"
+}
+
 uart_job() {
   say "Freeing the Pi's serial port for the board"
   local boot=/boot/firmware l; [ -f $boot/config.txt ] || boot=/boot
@@ -187,5 +214,7 @@ case $JOB in
   firmware) firmware_job ;;
   check) check_job ;;
   manager) manager_job ;;
+  tunnel-on) tunnel_on ;;
+  tunnel-off) systemctl disable -q --now dvm-tunnel; echo "Remote access is off. The token is kept." ;;
   reboot) say "Rebooting"; systemctl --no-block reboot ;;
 esac

@@ -2,6 +2,7 @@
 """sudo dvm-manager COMMAND
 
   reset-password   set a new sign-in password for the web page
+  passkey          make a one-time link that adds a passkey, for remote access
   help             show this
 
 Resetting keeps the keys if they are unlocked, which they are once someone has
@@ -105,12 +106,30 @@ def reset():
     return 0
 
 
+def passkey():
+    from dvmm import passkeys
+    import json
+    host = (json.load(open(os.path.join(CONF, 'manager.json'))).get('remote') or {}).get('host')
+    if not host:
+        print('Set up Remote access on the page first. A passkey belongs to that address.')
+        return 1
+
+    def write(path, text):
+        fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+        s = os.stat(CONF); os.chown(path + '.new', s.st_uid, s.st_gid); os.replace(path + '.new', path)
+    print('Open this on the phone or computer you will use. It works once, for 15 minutes:\n\n  ' + passkeys.Store(CONF, write).make_link(host, 'admin'))
+    return 0
+
+
 if __name__ == '__main__':
     cmd = sys.argv[1] if len(sys.argv) == 2 else 'help'
-    if cmd != 'reset-password':
+    jobs = {'reset-password': reset, 'passkey': passkey}
+    if cmd not in jobs:
         print(__doc__.strip())
         sys.exit(0 if cmd in ('help', '-h', '--help') else 2)
     if REAL and os.geteuid():
-        sys.exit('Run it with sudo:  sudo dvm-manager reset-password')
+        sys.exit('Run it with sudo:  sudo dvm-manager ' + cmd)
     os.umask(0o077)
-    sys.exit(reset())
+    sys.exit(jobs[cmd]())

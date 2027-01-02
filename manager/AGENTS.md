@@ -9,7 +9,7 @@ Someone sent you this file because they are installing, using or fixing DVM Mana
 3. **Compare what they did with the guide.** If a step was skipped or done differently, say so plainly. Name the guide and the step, and ask them to redo it. Do not guess a workaround for a skipped step.
 4. **Verify, do not assume.** Every step below has a check. Ask for its result before you move on.
 5. **Say when you do not know.** The section *Not proven yet* lists what nobody has tested. Do not present those as working.
-6. **Keep secrets out of the chat.** Never ask for `/etc/dvm`, a key, a password, a join code, a suite code or a load sheet. If one is pasted, tell them to replace it.
+6. **Keep secrets out of the chat.** Never ask for `/etc/dvm`, a key, a password, a join code, a Center code or a load sheet. If one is pasted, tell them to replace it.
 7. Be direct and respectful. Skipping a step is common, and the fix is usually quick.
 
 ## What it is
@@ -28,17 +28,32 @@ Someone sent you this file because they are installing, using or fixing DVM Mana
 | Step | Do | Verify |
 |---|---|---|
 | 1 | `sudo ./install.sh` from the `manager` folder | `systemctl is-active dvm-manager` prints `active` |
-| 2 | Open `https://MACHINE:8443`, enter the setup code, set a password | The setup page appears |
-| 3 | Pick the radio side and network side. It builds DVM. | `/var/log/dvm-job/install.log` ends in `JOB OK` |
-| 4 | Name, frequency, NAC, serial port, accept the license | Diagnose shows circles, not a setup form |
+| 2 | Open `https://MACHINE:8443`, enter the setup code, set a password | The list of applications appears |
+| 3 | Install DVM-FNE, DVM-Host, or both. It downloads them. | `/var/log/dvm-job/install.log` ends in `JOB OK` |
+| 4 | Answer its questions: name, frequency, NAC, serial port, license | Overview shows circles |
 | 5 | Reboot, if it used a hat on a Pi | `/proc/cmdline` has no `console=serial0` or `console=ttyAMA0` |
-| 6 | Sign in again | Diagnose: Keys is not locked |
+| 6 | Sign in again | Overview: Keys is not locked |
 | 7 | Identify the board. Flash it from **Updates** if it is old | It says DVM firmware, and **Updates** shows the hat up to date |
 | 8 | Channel, Calibrate | Error rate under 1% |
-| 9 | Add a voice key, then a radio, then load its UKEK by keyloader | Radios says Ready to rekey |
+| 9 | Add DVM-EKC, then a voice key, then a radio, then load its UKEK by keyloader | Radios says Ready to rekey |
 | 10 | Request a rekey from the radio | Rekeying shows each step, ending in the new keys |
 
 The guides in `guides/` cover each step in full.
+
+## The applications
+
+| Name on the page | DVM program | Turned on by | Its pages |
+|---|---|---|---|
+| DVM-FNE | `dvmfne` | `role` is `fne` or `both` in `manager.json` | Talkgroups and sites, Radios |
+| DVM-Host | `dvmhost` | `role` is `host` or `both` | Channel, Calibrate |
+| DVM-EKC | The KMF inside `dvmfne` | `master.kmf.enable` and `master.crypto_container.enable` in `fne-config.yml` | Keys, Rekeying, Key settings |
+| DVM-Bridge | `dvmbridge` | `bridge-config.yml` | Audio and patches |
+| DVM-Patch | `dvmpatch` | `patch-config.yml` | Audio and patches |
+| DVM Center | none | `hub` in `manager.json` | All machines |
+
+`App.app_add` and `App.app_remove` in `dvmm/app.py` do the work. A removed application keeps its settings.
+
+To add another one: put it in `PROGRAMS` in `dvmm/jobs.py` and in `dvm-job`, give it a service in `install.sh`, teach `app_add` its settings, and add it to `PROG` and `NAV` in `static/index.html`. Inside the code and in join codes, DVM Center is still called `suite` or `hub`, so that older machines keep working with newer ones.
 
 ## Files on a machine
 
@@ -54,6 +69,8 @@ The guides in `guides/` cover each step in full.
 | `/run/dvm/fne-config.yml` | The working copy in memory. `dvmfne` reads this one. |
 | `/etc/dvm/history` | Last 15 versions of each file |
 | `/var/log/dvm` | DVM logs, and `unidentified.txt` |
+| `/etc/dvm/passkeys.json` | Public halves of passkeys |
+| `/etc/dvm-tunnel/token` | The Cloudflare tunnel token, root only |
 | `/var/log/dvm-job` | Install, update, firmware and serial port logs |
 | `/var/lib/dvm-firmware` | Hat firmware saved before each flash |
 | `/opt/dvm/source` | The folder DVM Manager was installed from, which is where updates come from |
@@ -62,7 +79,8 @@ The guides in `guides/` cover each step in full.
 
 | Port | For | Open to |
 |---|---|---|
-| TCP 8443 | Web page and suite | People who manage it, and joined machines |
+| TCP 8445 | The public listener for the Cloudflare tunnel | This machine only |
+| TCP 8443 | Web page and DVM Center | People who manage it, and joined machines |
 | UDP 62031 | Sites logging in to the FNE | Your sites |
 | UDP 64414 | KMF over IP | Nobody outside. Radios reach it over the air. |
 | TCP 9990, 9991 | DVM's own control ports | This machine only |
@@ -99,7 +117,7 @@ If one is broken, fix it before anything else.
 | `Error opening EKC: expected <`, then `no UKEK found` | A key file saved by a DVM Manager older than 2027-01-01 | Update, then change any key to save it again |
 | Radio check, page or inhibit does nothing | DVM never sends them on a conventional channel | Nothing to fix |
 | Radio says "reg failed", and the log repeats registration ACCEPT | A DVM build without fixes 2 and 3 below | Help, Check deployment shows the DVM build red |
-| Rekeying stopped after a power cut | Nobody signed in | Diagnose shows Keys locked |
+| Rekeying stopped after a power cut | Nobody signed in | Overview shows Keys locked |
 | Site will not link | UDP 62031 is blocked, or an old join code | The site's log |
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
@@ -137,22 +155,23 @@ If a person gets one of these working, ask them to write it down here.
 | `dvm_manager.py` | Web server, sessions, access tokens, request routing |
 | `dvmm/app.py` | Setup, channel, keys, radios, talkgroups, files, backup |
 | `dvmm/more.py` | Installs, linked machines, bridge, patch, calibration, feeds, deployment check |
-| `dvmm/hub.py` | The suite, and the line a joined machine keeps open to it |
+| `dvmm/hub.py` | DVM Center, and the line a joined machine keeps open to it |
 | `dvmm/control.py` | Every DVM command, as a table |
 | `dvmm/cal.py` | DVM's calibration mode, and the sweep that finds the receive offset |
 | `hat_flash.py` | Saves, writes and checks hat firmware. Runs as root from `dvm-job`. |
 | `firmware/` | Hat firmware built from dvmfirmware-hs by `tools/firmware.sh`. `firmware.json` holds the commit and checksums. |
 | `dvmm/events.py` | Reads DVM logs and follows each rekey |
-| `dvmm/diag.py` | The Diagnose checks |
+| `dvmm/diag.py` | The checks on Overview |
+| `dvmm/passkeys.py` | WebAuthn for the public address |
 | `dvmm/feeds.py` | MQTT and syslog |
 | `dvmm/ekc.py`, `dvmm/vault.py` | The encrypted key file, and its sealed password |
 | `dvm-job` | The only code that runs as root after install, apart from `cli.py` |
-| `cli.py` | `sudo dvm-manager reset-password` |
+| `cli.py` | `sudo dvm-manager reset-password`, `sudo dvm-manager passkey` |
 | `changes.json` | What each version brought. The Updates page shows it. |
 | `programs.json` | Where the ready-made DVM programs are, and their SHA-256 |
 | `static/index.html` | The whole page |
 
-Before you change it: never write a key, a UKEK or the key file password to disk in the clear, and never widen what an access token or the sudo rule can do without saying so. Run all the tests in `tests/`. If a feature changes, change its guide in the same commit.
+Before you change it: anything that takes the password, or shows or takes a key, goes in `LOCAL_ONLY` in `dvm_manager.py`, so it is refused at the public address. `tests/test_remote.py` checks that. Never write a key, a UKEK or the key file password to disk in the clear, and never widen what an access token or the sudo rule can do without saying so. Run all the tests in `tests/`. If a feature changes, change its guide in the same commit.
 
 ## Shipping a new build
 

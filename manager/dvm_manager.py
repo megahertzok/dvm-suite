@@ -6,11 +6,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dvmm import control                     # noqa: E402
 from dvmm.app import App, UserError          # noqa: E402
 from dvmm.hub import Agent, Hub              # noqa: E402
+from dvmm.passkeys import Refused            # noqa: E402
 from dvmm.rest import RestError              # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'index.html')
 SESSIONS, FAILS, LOCK = {}, {}, threading.Lock()
 LIFE = 12 * 3600
+FONTS = os.path.join(os.path.dirname(STATIC), 'fonts')
+# Never at the public address, here or on a machine behind it: whatever asks for the
+# password, and whatever shows or takes a key, a password or a join code.
+LOCAL_ONLY = {'claim', 'login', 'hub/enable', 'link/join', 'link/trust', 'tokens/add', 'radios/new', 'radios/newkek', 'radios/sheet', 'keys/reveal', 'keys/export', 'keys/import', 'keys/add',
+              'backup', 'restore', 'password', 'files/get', 'files/save', 'files/version', 'network/join', 'network/remote', 'remote/save', 'remote/off', 'passkeys/link', 'hub/invite', 'peers/save', 'upstream/save'}
 
 
 def hash_pw(pw, salt=None):
@@ -26,7 +32,7 @@ CORE = None
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    secure = True
+    secure, public = True, False
     server_version, sys_version = 'DVMManager', ''
     protocol_version = 'HTTP/1.1'
     timeout = 60
@@ -40,7 +46,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         for k, v in (('Content-Type', ctype), ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
                      ('X-Frame-Options', 'DENY'), ('Referrer-Policy', 'no-referrer'),
-                     ('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *extra):
+                     ('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *extra):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -55,8 +61,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split('?')[0]
+        if self.public and not self.ours():
+            return self.reply(404, {'error': 'Not found'})
+        f = re.fullmatch(r'/fonts/(roboto-[345]00\.woff2)', path)
+        if f:
+            return self.reply(200, open(os.path.join(FONTS, f[1]), 'rb').read(), 'font/woff2')
         if path == '/' or re.fullmatch(r'/n/[0-9a-f]{12}/', path):
             return self.reply(200, open(STATIC, 'rb').read(), 'text/html; charset=utf-8')
+        if self.public:
+            return self.reply(404, {'error': 'Not found'})
         m = re.fullmatch(r'/get/([A-Za-z0-9._-]{20,600})', path)
         script = m and CORE.hub.on() and CORE.hub.script(m.group(1))
         if script:
@@ -64,6 +77,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith('/api/') and self.headers.get('Authorization'):
             return self.serve(path, {})      # reports are easy to read with a token
         self.reply(404, {'error': 'Not found'})
+
+    def ours(self):
+        """The tunnel only carries the one address that was set up."""
+        r = CORE.app.settings.get('remote') or {}
+        return bool(r.get('on') and (self.headers.get('Host') or '').split(':')[0].lower() == r.get('host'))
 
     def do_POST(self):
         try:
@@ -87,14 +105,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def serve(self, path, d):
         try:
             ip, hub = self.client_address[0], CORE.hub
+            if self.public:
+                return self.serve_public(path, d)
             if path.startswith('/hub/') and hub.on():
                 out = dict(join=hub.join, poll=hub.poll, answer=hub.answer).get(path[5:], lambda d: None)(d)
-                return self.reply(200, out) if out is not None else self.reply(403, {'error': 'The suite does not know this machine. Join it again with a new code.'})
+                return self.reply(200, out) if out is not None else self.reply(403, {'error': 'DVM Center does not know this machine. Join it again with a new code.'})
             m = re.fullmatch(r'/n/([0-9a-f]{12})(/api/[a-z0-9/]+)', path)
             if m:
                 sid = self.cookie()
                 if not CORE.valid(sid):
-                    return self.reply(401, {'error': 'Sign in to the suite first.', 'suite': True})
+                    return self.reply(401, {'error': 'Sign in to DVM Center first.', 'suite': True})
                 code, out = hub.forward(m.group(1), m.group(2), d, sid)
                 return self.reply(code, out)
             auth = self.headers.get('Authorization') or ''
@@ -106,26 +126,78 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
             pass
 
+    def serve_public(self, path, d):
+        """Through the tunnel: passkeys only, and nothing in LOCAL_ONLY."""
+        if not self.ours() or self.headers.get('Authorization') or self.headers.get('X-DVM') != '1':
+            return self.reply(404, {'error': 'Not found'})
+        host, pk, new = CORE.app.settings['remote']['host'], CORE.app.pk, None
+        m = re.fullmatch(r'(?:/n/([0-9a-f]{12}))?/api/([a-z0-9/-]+)', path)
+        if not m:
+            return self.reply(404, {'error': 'Not found'})
+        node, name, sid = m[1], m[2], self.cookie()
+        try:
+            if name.startswith('passkey/') and not node:
+                if name == 'passkey/options':
+                    tok = d.get('token')
+                    if tok and not pk.link_ok(tok):
+                        raise Refused('That link expired or was already used. Make a new one on your own network.')
+                    out = dict(challenge=pk.challenge('new' if tok else 'login'), rp=host)
+                elif name == 'passkey/register':
+                    pk.register(d, host); out = {}
+                elif name == 'passkey/login':
+                    p = pk.sign_in(d, host); new = CORE.start_session('pk:' + p['id']); out = {}
+                else:
+                    return self.reply(404, {'error': 'Not found'})
+                return self.reply(200, out, extra=[('Set-Cookie', 'dvm=%s; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=%d' % (new, 30 * 86400))] if new else ())
+        except Refused as e:
+            return self.reply(400, {'error': str(e)})
+        if name in LOCAL_ONLY:
+            return self.reply(400, {'error': 'That shows or changes a key or a password, so it only works on your own network.', 'local': True})
+        ok = CORE.valid(sid, True)
+        if node:
+            if not ok:
+                return self.reply(401, {'error': 'Sign in first.', 'suite': True})
+            code, out = CORE.hub.forward(node, '/api/' + name, d, sid)
+        elif name == 'hello':
+            code, out = 200, CORE.route('/api/hello', d, ok, 'public')[0]
+        else:
+            code, out, _ = CORE.handle('/api/' + name, d, sid, 'public')
+        if name == 'hello' and code == 200:
+            out = dict(out, public=True)
+        if name == 'settings' and code == 200:      # passwords and link keys stay home
+            out = dict(items=[dict(i, value='') if i.get('secret') else i for i in out['items']])
+        self.reply(code, out)
+
+
+class Public(Handler):
+    """Loopback only. cloudflared connects here, and it alone faces the internet."""
+    public = True
+
 
 class Core:
-    """Every request ends up here, from a browser, an access token or the suite."""
+    """Every request ends up here, from a browser, an access token or a DVM Center."""
 
     def __init__(self, app, setup_code):
         self.app, self.setup_code, self.hub, self.agent = app, setup_code, Hub(app), Agent(app, self.handle)
 
-    def valid(self, sid):
+    def valid(self, sid, public=False):
+        """A password session works here and a passkey session works at the public address, never the other way round."""
         with LOCK:
-            if sid in SESSIONS and SESSIONS[sid] > time.time():
-                SESSIONS[sid] = time.time() + LIFE
-                return sid
-        return None
+            until, how = SESSIONS.get(sid, (0, ''))
+            if until <= time.time() or how.startswith('pk:') != public:
+                return None
+            if public and not any('pk:' + p['id'] == how for p in self.app.pk.all()):
+                del SESSIONS[sid]          # its passkey was removed
+                return None
+            SESSIONS[sid] = (time.time() + (30 * 86400 if public else LIFE), how)
+        return sid
 
-    def start_session(self):
+    def start_session(self, how='pw'):
         sid = secrets.token_urlsafe(32)
         with LOCK:
-            for k in [k for k, v in SESSIONS.items() if v < time.time()]:
+            for k in [k for k, v in SESSIONS.items() if v[0] < time.time()]:
                 del SESSIONS[k]
-            SESSIONS[sid] = time.time() + LIFE
+            SESSIONS[sid] = (time.time() + (30 * 86400 if how != 'pw' else LIFE), how)
         return sid
 
     def guard(self, pw, ip):
@@ -146,9 +218,9 @@ class Core:
     def handle(self, path, d, sid, ip):
         """(status, answer, new session or None)"""
         try:
-            out, new = self.route(path, d, self.valid(sid), ip)
+            out, new = self.route(path, d, self.valid(sid, ip == 'public'), ip)
             return 200, out if out is not None else {}, new
-        except (UserError, RestError) as e:
+        except (UserError, RestError, Refused) as e:
             return 400, {'error': str(e)}, None
         except PermissionError:
             return 401, {'error': 'Sign in first.'}, None
@@ -193,7 +265,7 @@ class Core:
         a = self.app
         if path == '/api/hello':
             return dict(claimed='admin' in a.settings, signedin=bool(sid), role=a.settings.get('role'), name=a.settings.get('name', ''), suite=a.settings.get('suite', '') if sid else '',
-                        hub=self.hub.on() if sid else False, needcode=ip != 'suite'), None
+                        hub=self.hub.on() if sid else False, needcode=ip != 'suite', trust=ip == 'suite' and bool(a.settings.get('trust_center')), local=ip != 'public'), None
         if path == '/api/claim':
             with LOCK:
                 if 'admin' in a.settings:
@@ -204,18 +276,20 @@ class Core:
                     raise UserError('Wrong setup code. The installer printed it at the end.')
                 if len(d.get('password', '')) < 10:
                     raise UserError('Use at least 10 characters.')
-                a.settings['admin'] = hash_pw(d['password']); a.save_settings()
+                a.settings['admin'] = hash_pw(d['password']); a.settings['trust_center'] = ip == 'suite' and bool(d.get('trust')); a.save_settings()
             a.signed_in(d['password'])
             return {}, self.start_session()
         if path == '/api/login':
             self.guard(d.get('password'), ip)
             a.signed_in(d['password'])
             return {}, self.start_session()
+        if path == '/api/center-login' and ip == 'suite' and a.settings.get('trust_center') and 'admin' in a.settings:
+            return {}, self.start_session()       # this machine agreed to take the Center's word for it
         if not sid:
             raise PermissionError
         b64 = lambda k: base64.b64decode(d[k])
         R = {
-            'overview': a.overview, 'rekeys': lambda: dict(rekeys=a.events.rekeys(), names={r['rid']: r['alias'] for r in a.radios_list()}, now=time.time()),
+            'overview': a.overview, 'center': self.center, 'app/add': lambda: a.app_add(d), 'app/remove': lambda: a.app_remove(d['app']), 'remote': a.remote, 'passkeys/remove': lambda: a.pk.remove(str(d['id'])), 'rekeys': lambda: dict(rekeys=a.events.rekeys(), names={r['rid']: r['alias'] for r in a.radios_list()}, now=time.time()),
             'log': lambda: dict(rows=a.events.log(d.get('src'), int(d.get('after', 0)))),
             'setup': lambda: a.setup(d), 'channel': a.channel, 'channel/save': lambda: a.set_channel(d),
             'keys': lambda: dict(keys=a.keys_list()), 'keys/add': lambda: a.key_add(d),
@@ -236,10 +310,11 @@ class Core:
             'cal/start': lambda: a.cal_start(d.get('freq')), 'cal/sweep': lambda: a.cal_sweep(bool(d.get('stop'))), 'cal/tx': lambda: a.cal_tx(d.get('on'), d.get('offset')), 'cal/keep': lambda: a.cal_keep(d), 'cal/poll': a.cal_poll, 'cal/send': lambda: a.cal_send(str(d.get('keys', ''))), 'cal/stop': a.cal_stop,
             'feeds': a.feeds_get, 'feeds/save': lambda: a.feeds_save(d), 'tokens/delete': lambda: a.token_delete(d['id']),
             'hub': self.hub.list, 'hub/invite': lambda: self.invite(d), 'hub/remove': lambda: self.hub.remove(d['id']),
-            'link': lambda: dict(linked=bool(a.settings.get('suite_link')), url=(a.settings.get('suite_link') or {}).get('url', ''), state=self.agent.state, error=self.agent.error), 'link/leave': self.agent.unlink,
+            'link': lambda: dict(linked=bool(a.settings.get('suite_link')), url=(a.settings.get('suite_link') or {}).get('url', ''), trust=bool(a.settings.get('trust_center')), state=self.agent.state, error=self.agent.error), 'link/leave': self.agent.unlink,
         }
         # these hand out or replace key material, so the password is asked again
         S = {
+            'remote/save': lambda: a.remote_save(d), 'remote/off': a.remote_off, 'passkeys/link': a.passkey_link, 'link/trust': lambda: self.trust(bool(d.get('on'))),
             'hub/enable': lambda: self.hub_enable(bool(d.get('on'))), 'link/join': lambda: self.join(d.get('code') or ''), 'tokens/add': lambda: a.token_add(d),
             'radios/new': lambda: a.radio_new(d), 'radios/newkek': lambda: a.radio_newkek(int(d['rid'])), 'radios/sheet': lambda: a.load_sheet(int(d['rid'])),
             'keys/reveal': lambda: dict(key=a.key_get(d['kind'], d['index'])), 'keys/export': lambda: dict(file=base64.b64encode(a.key_export(d.get('filePassword'))).decode()),
@@ -258,14 +333,20 @@ class Core:
             return R[name](), None
         raise UserError('Unknown request.')
 
+    def center(self):
+        return dict(self.hub.list(), me=self.app.brief())
+
+    def trust(self, on):
+        self.app.settings['trust_center'] = on; self.app.save_settings()
+
     def hub_enable(self, on):
         if on and not self.hub.pem:
-            raise UserError('The suite needs the encrypted page. This one runs without it.')
+            raise UserError('DVM Center needs the encrypted page. This one runs without it.')
         self.app.settings['hub'] = on; self.app.save_settings()
 
     def invite(self, d):
         if not self.hub.on():
-            raise UserError('Turn on the suite first.')
+            raise UserError('Turn on DVM Center first.')
         try:
             return self.hub.invite(str(d.get('address') or '').strip(), self.port)
         except ValueError as e:
@@ -282,7 +363,7 @@ class Core:
             raise UserError('Use at least 10 characters.')
         self.app.settings['admin'] = hash_pw(d['new']); self.app.save_settings(); self.app.seal(d['new'])
         with LOCK:
-            for k in [k for k in SESSIONS if k != sid]:
+            for k in [k for k, v in SESSIONS.items() if k != sid and v[1] == 'pw']:
                 del SESSIONS[k]
 
 
@@ -326,6 +407,7 @@ def main():
     p.add_argument('--conf', default='/etc/dvm'); p.add_argument('--logs', default='/var/log/dvm'); p.add_argument('--bin', default='/opt/dvm/bin')
     p.add_argument('--run', default='/run/dvm', help='RAM-backed folder for the unlocked FNE config')
     p.add_argument('--listen', default='0.0.0.0'); p.add_argument('--port', type=int, default=8443)
+    p.add_argument('--public-port', type=int, default=0, help='loopback port the tunnel connects to (default: port + 2)')
     p.add_argument('--http', action='store_true', help='no TLS; only for use behind a tunnel or proxy on this machine')
     p.add_argument('--services', choices=('systemd', 'process'), default='systemd')
     o = p.parse_args()
@@ -355,6 +437,12 @@ def main():
         srv.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); srv.ctx.load_cert_chain(cert)
         CORE.hub.pem = cert
     CORE.agent.start()
+    app.public_port = o.public_port or o.port + 2
+    try:
+        pub = Server(('127.0.0.1', app.public_port), Public)
+        threading.Thread(target=pub.serve_forever, daemon=True).start()
+    except OSError as e:
+        print('Remote access is off: port %d is taken (%s)' % (app.public_port, e), flush=True)
 
     def bye(*_):
         if app.cal:

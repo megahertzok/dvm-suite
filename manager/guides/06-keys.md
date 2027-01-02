@@ -1,5 +1,7 @@
 # Keys, and keeping them safe
 
+Keys belong to **DVM-EKC**. If **Keys** is not in the menu, add DVM-EKC under **Applications**.
+
 ## Two kinds
 
 - **Voice keys** scramble talk. Radios on a channel share them. A rekey sends these.

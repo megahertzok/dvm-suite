@@ -12,7 +12,7 @@ DVM Manager publishes. It never takes commands from MQTT.
 | Topic | When | Carries |
 |---|---|---|
 | `dvm/NAME/online` | It connects or drops | `online` or `offline`, kept by the broker |
-| `dvm/NAME/health` | A Diagnose circle changes | Every check and its state, kept by the broker |
+| `dvm/NAME/health` | A circle on Overview changes | Every check and its state, kept by the broker |
 | `dvm/NAME/call` | A call starts or ends | radio, talkgroup, site, seconds |
 | `dvm/NAME/rekey` | Each step of a rekey | radio, step, state, text |
 | `dvm/NAME/unidentified` | DVM could not name a message | the log line |
@@ -42,7 +42,7 @@ curl -k -H "Authorization: Bearer YOUR_TOKEN" -d '{"id":"fne-rl-rid","values":{}
 
 | Path | Gives you |
 |---|---|
-| `/api/overview` | Diagnose, calls, error rates, connected sites |
+| `/api/overview` | The checks on Overview, calls, error rates, connected sites |
 | `/api/rekeys` | Every rekey attempt, step by step |
 | `/api/radios` | Radios and whether each is ready |
 | `/api/network` | Talkgroups, sites, counters |

@@ -11,7 +11,7 @@ If your OTAR profile in CPS has a **KMF IP Address**, your radio may use IP. Tur
 
 ## Turn it on
 
-1. Open **Network** and tick **Rekey over IP too**. Press **Save and restart**.
+1. Open **Key settings** and tick **Rekey over IP too**. Press **Save and restart**.
 2. Every radio on the list gets an IP address. See it under **Radios**, then **Manage**.
 3. In CPS, open the **ASTRO OTAR Profile** and set:
    - **KMF IP Address**: `10.25.25.1`

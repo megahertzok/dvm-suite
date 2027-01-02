@@ -1,6 +1,6 @@
 """Everything the web interface can do, independent of HTTP."""
 import base64, io, json, os, re, secrets, shutil, tarfile, threading, time, urllib.parse
-from . import board, diag, ekc, jobs, vault, yamlform
+from . import board, diag, ekc, jobs, passkeys, vault, yamlform
 from .base import HERE, UserError, _int, _text, both
 from .events import Events, Tailer
 from .feeds import Feeds
@@ -26,7 +26,8 @@ class App(More):
         self.conf, self.logs, self.run = conf, logs, run
         self.kek = self.salt = self.key_pw = None   # RAM only
         os.makedirs(conf, exist_ok=True); os.makedirs(logs, exist_ok=True); os.makedirs(run, mode=0o700, exist_ok=True)
-        self.lock = threading.RLock()
+        self.lock, self.public_port = threading.RLock(), 8445
+        self.pk = passkeys.Store(conf, lambda path, text: self.write(os.path.basename(path), text, keep=False))
         self.settings = {}
         if os.path.exists(self.p('manager.json')):
             self.settings = json.load(open(self.p('manager.json')))
@@ -185,30 +186,69 @@ class App(More):
         with ev.lock:
             calls = [dict(c, name=names.get(c['src'], '')) for c in list(ev.calls)[-12:][::-1]]
             quality = list(ev.quality)
-        return dict(locked=self.locked(), role=self.settings.get('role'), name=self.settings.get('name', ''), chain=chain, audit=diag.audit(self),
+        return dict(ekc=self.has_ekc(), locked=self.locked() and self.has_ekc(), role=self.settings.get('role'), name=self.settings.get('name', ''), chain=chain, audit=diag.audit(self),
                     services={w: self.services.status(w) for w in self.roles() + self.extras()}, calls=calls, quality=quality,
                     rekeys=ev.rekeys()[:4], names=names, peers=live.get('peers') or [], modem=(live.get('host') or {}).get('modem'),
                     host=live.get('host'), now=time.time())
 
     # ---- setup -----------------------------------------------------------
-    def setup(self, d):
+    def app_add(self, d):
+        """Set up one more application on a machine that may already run others."""
+        w, have = d.get('app'), self.roles()
+        if w == 'ekc':
+            if 'fne' not in have:
+                raise UserError('DVM-EKC runs inside DVM-FNE. Add DVM-FNE first.')
+            return self.ekc(True)
+        if w not in ('fne', 'host'):
+            raise UserError('Unknown application.')
+        if w in have:
+            raise UserError('That is already set up here.')
+        return self.setup(dict(d, role='both' if have else w), parts=(w,))
+
+    def app_remove(self, w):
+        """Stops it and takes it off the menu. Its settings stay, so adding it again brings them back."""
+        if w == 'ekc':
+            return self.ekc(False)
+        if w in ('bridge', 'patch'):
+            return self.extra_save(w, {'off': True})
+        if w not in self.roles():
+            raise UserError('That is not set up here.')
+        if w == 'fne' and self.extras():
+            raise UserError('The bridge and the patch here log in to this FNE. Remove them first.')
+        self._try_service(w, 'stop')
+        left = [x for x in self.roles() if x != w]
+        self.settings['role'] = left[0] if left else None
+        self.save_settings(); self._live_at = 0
+
+    def has_ekc(self):
+        t = self.read_conf('fne') if 'fne' in self.roles() else ''
+        return bool(t and yamlform.get(t, 'master.kmf.enable') and yamlform.get(t, 'master.crypto_container.enable'))
+
+    def ekc(self, on):
+        if on and self.locked():
+            raise UserError('The key file is locked. Sign out, sign in with your password, then try again.')
+        self.write('fne-config.yml', yamlform.set_many(self.read_conf('fne'), {'master.kmf.enable': on, 'master.crypto_container.enable': on}))
+        self._try_service('fne', 'restart'); self._live_at = 0
+
+    def setup(self, d, parts=None):
         role = d.get('role')
         if role not in ('both', 'host', 'fne'):
             raise UserError('Pick what this machine will run.')
+        parts = parts or {'both': ('host', 'fne')}.get(role, (role,))
         if not d.get('license'):
             raise UserError('DVM needs you to accept its terms before dvmhost will start.')
-        name = _text(d.get('name') or 'SITE1', 'Site name', r'[A-Za-z0-9_-]{1,16}')
-        need = [w for w in {'both': ('fne', 'host')}.get(role, (role,)) if w not in self.jobs.installed()]
+        name = _text(d.get('name') or self.settings.get('name') or 'SITE1', 'Site name', r'[A-Za-z0-9_-]{1,16}')
+        need = [w for w in parts if w not in self.jobs.installed()]
         if need:
             raise UserError('Install the programs first: ' + ', '.join(jobs.PROGRAMS[w] for w in need) + '.')
         tpl = lambda n: open(os.path.join(HERE, 'templates', n)).read()
         join = {}
-        if role == 'host':
-            join = self.parse_join(d.get('join') or '')
+        if parts == ('host',):
+            join = dict(self.join_code(), address='127.0.0.1') if role == 'both' else self.parse_join(d.get('join') or '')
         link_pw = join.get('password') or secrets.token_hex(12)
         psk = join.get('psk') or secrets.token_hex(32).upper()
-        out = {}
-        if role != 'fne':
+        out, ekc_on = {}, bool(d.get('ekc', True))
+        if 'host' in parts:
             t = self.read_conf('host') or tpl('config.example.yml')
             t = yamlform.set_many(t, {
                 'daemon': False, 'iAgreeNotToBeStupid': True, 'log.useSyslog': False, 'log.filePath': self.logs, 'log.fileRoot': 'HOST',
@@ -229,7 +269,7 @@ class App(More):
             for f in ('rid_alias.dat', 'host_rid_acl.dat'):
                 if not os.path.exists(self.p(f)):
                     out[f] = '# managed by DVM Manager\n'
-        if role != 'host':
+        if 'fne' in parts:
             if self.locked() and os.path.exists(self.p('key_container.ekc')):
                 raise UserError('The key file is locked. Sign out and back in, then run setup again.')
             self.key_pw = self.key_pw or secrets.token_hex(32)
@@ -238,10 +278,10 @@ class App(More):
                 'daemon': False, 'log.useSyslog': False, 'log.filePath': self.logs, 'log.fileRoot': 'FNE', 'log.displayLevel': 0,
                 'iAgreeNotToBeStupid': True, 'master.password': link_pw, 'master.encrypted': True, 'master.presharedKey': psk,
                 'master.allowDMRTraffic': True, 'master.allowNXDNTraffic': False,
-                'master.kmf.enable': True, 'master.kmf.presharedKey': secrets.token_hex(32).upper(), 'master.kmf.otarPort': 0,
+                'master.kmf.enable': ekc_on, 'master.kmf.presharedKey': secrets.token_hex(32).upper(), 'master.kmf.otarPort': 0,
                 'vtun.enable': False, 'vtun.digitalMode': 'p25', 'vtun.address': KMF_IP, 'vtun.netmask': '255.255.255.0', 'vtun.broadcast': IPNET + '255',
                 'master.packetData.ipPool.startAddress': IPNET + '200', 'master.packetData.ipPool.endAddress': IPNET + '250',
-                'master.crypto_container.enable': True, 'master.crypto_container.file': self.p('key_container.ekc'),
+                'master.crypto_container.enable': ekc_on, 'master.crypto_container.file': self.p('key_container.ekc'),
                 CRYPTO_PW: vault.PLACEHOLDER, 'master.crypto_container.remoteAccessPassword': secrets.token_hex(16),
                 'master.talkgroup_rules.file': self.p('talkgroup_rules.yml'), 'master.adj_site_map.file': self.p('adj_site_map.yml'),
                 'system.identity': name + '-FNE', 'system.restEnable': True, 'system.restAddress': '127.0.0.1', 'system.restPort': 9990,
@@ -256,7 +296,7 @@ class App(More):
                             ('peer_list.dat', '# managed by DVM Manager\n'), ('talkgroup_rules.yml', TG_EMPTY), ('adj_site_map.yml', 'peers: []\n')):
                 if not os.path.exists(self.p(f)) and f not in out:
                     out[f] = body
-        if role != 'fne':
+        if 'host' in parts:
             out['config.yml'], out['iden_table.dat'] = self._channel(out['config.yml'], d.get('channel') or {})
         for f, body in out.items():
             if body is not None:
@@ -264,10 +304,11 @@ class App(More):
         self.settings.update(role=role, name=name)
         self.settings.pop('plan', None)
         self.save_settings()
-        if role != 'host':
+        if 'fne' in parts:
             self.seal()
-        for w in self.roles():
-            self._try_service(w, 'restart')
+        for w in ('fne', 'host'):
+            if w in parts:
+                self._try_service(w, 'restart')
         self._live_at = 0
 
     def _try_service(self, w, a):
@@ -387,10 +428,17 @@ class App(More):
 
     def _reload(self, path):
         if self.services.status('fne')['running']:
-            try:
-                self.connect(); self.fne.get(path)
-            except RestError as e:
-                raise UserError('Saved, but the running FNE did not pick it up: %s' % e)
+            for left in range(7, -1, -1):      # it takes a few seconds to answer after a restart
+                try:
+                    self.connect(); self.fne.get(path)
+                    return
+                except RestError as err:
+                    e = err
+                    if 'refused' not in str(e):
+                        break
+                    if left:
+                        time.sleep(1)
+            raise UserError('Saved, but the running FNE did not pick it up: %s' % e)
 
     def key_add(self, d):
         kind = d.get('kind')

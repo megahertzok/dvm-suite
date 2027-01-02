@@ -114,8 +114,10 @@ def fne_chain(app, live):
     out.append(item('sites', 'Sites connected', 'ok' if up else 'wait', '%d site(s) logged in.' % len(up) if up else 'No hotspot or repeater has logged in.',
                     '' if up else 'Check the link on the hotspot side.', 'network'))
     g = lambda p: yamlform.get(text, p)
+    if not app.has_ekc():
+        return out          # DVM-EKC is not installed here, so its checks do not apply
     if app.locked():
-        out.append(item('kmf', 'KMF keys', 'fail', 'Locked since the last power-up. Voice still works, rekeying does not.', 'Sign out and back in to unlock the keys.', 'signout'))
+        out.append(item('kmf', 'Encryption keys', 'fail', 'Locked since the last power-up. Voice still works, rekeying does not.', 'Sign out and back in to unlock the keys.', 'signout'))
         return out
     if g('master.packetData.disablePacketData'):
         out.append(item('data', 'Packet data', 'fail', 'Turned off, so key messages are dropped.', 'Turn it on under Settings, master.packetData.', 'settings'))
@@ -123,22 +125,19 @@ def fne_chain(app, live):
         out.append(item('data', 'Packet data', 'ok', 'Data from a radio has come through.'))
     else:
         out.append(item('data', 'Packet data', 'wait', 'On, but no radio has sent data yet.', 'In the radio: turn on packet data for the channel and set it to register for data.'))
-    if not g('master.kmf.enable') or not g('master.crypto_container.enable'):
-        out.append(item('kmf', 'KMF', 'fail', 'Turned off.', 'Turn on rekeying on the Network page.', 'network'))
-        return out
     try:
         keys = app.keys_list()
     except Exception as e:
-        out.append(item('kmf', 'KMF keys', 'fail', str(e), 'Import the key file again or fix its password.', 'keys'))
+        out.append(item('kmf', 'Encryption keys', 'fail', str(e), 'Import the key file again or fix its password.', 'keys'))
         return out
     teks = [k for k in keys if k['kind'] == 'TEK' and k['alg'] == 0x84]
     ukeks = {k['rsi'] for k in keys if k['kind'] == 'UKEK'}
     if not teks:
-        out.append(item('kmf', 'KMF keys', 'fail', 'No AES-256 voice key to hand out.', 'Add one under Keys.', 'keys'))
+        out.append(item('kmf', 'Encryption keys', 'fail', 'No AES-256 voice key to hand out.', 'Add one under Keys.', 'keys'))
     elif not ukeks:
-        out.append(item('kmf', 'KMF keys', 'fail', '%d voice key(s), but no UKEK.' % len(teks), 'Add a UKEK for each radio under Keys.', 'keys'))
+        out.append(item('kmf', 'Encryption keys', 'fail', '%d voice key(s), but no UKEK.' % len(teks), 'Add a UKEK for each radio under Keys.', 'keys'))
     else:
-        out.append(item('kmf', 'KMF keys', 'ok', '%d voice key(s), %d UKEK(s). KMF ID %s.' % (len(teks), len(ukeks), g('master.kmf.rsi'))))
+        out.append(item('kmf', 'Encryption keys', 'ok', '%d voice key(s), %d UKEK(s). KMF ID %s.' % (len(teks), len(ukeks), g('master.kmf.rsi'))))
     ready = [r for r in app.radios_list() if r['ready']]
     out.append(item('radio', 'Radios cleared to rekey', 'ok' if ready else 'fail', ', '.join('%s%s' % (r['rid'], ' ' + r['alias'] if r['alias'] else '') for r in ready[:6]) if ready else 'None yet.',
                     '' if ready else 'A radio needs to be enabled, allowed to rekey, and have its own UKEK.', 'radios'))
@@ -189,7 +188,7 @@ def audit(app):
         if g('master.encrypted') is False and app.settings.get('role') == 'fne':
             add('warn', 'The link between sites and this FNE is not encrypted.', 'network')
         if g('master.kmf.enable') and bool(g('vtun.enable')) != bool(g('master.kmf.otarPort')):
-            add('warn', 'Rekeying over IP is only half on. Save it again on the Network page.', 'network')
+            add('warn', 'Rekeying over IP is only half on. Save it again under Key settings.', 'ekcset')
         if app.over_ip():
             bare = [str(r['rid']) for r in app.radios_list() if r.get('canRekey') and not r['ip']]
             if bare:

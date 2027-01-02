@@ -9,7 +9,8 @@
 
 - A dispatch console in the browser.
 - Listening with an SDR and naming what it hears.
-- A machine that runs only the KMF. DVM builds the KMF into the FNE, so they live together for now.
+- DVM-EKC on a machine of its own. DVM builds its KMF into the FNE, so they live together for now.
+- Installing other DVMProject software, such as its dispatch console. **Applications**, **Works with** says how each one connects.
 - Flashing boards on USB, or any hat with a 12.288 MHz oscillator.
 - More than one sign-in, and alerts by email or phone.
 

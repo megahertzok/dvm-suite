@@ -74,7 +74,7 @@ While the board is keyed in calibration, DVM runs it at full power. Saving does 
 
 ## Prove it
 
-- The error rate on **Diagnose** stays under 1%.
+- The error rate on **Overview** stays under 1%.
 - The parrot talkgroup sounds clean. That also proves the radio hears the board.
 
 ## Does the radio hear the board at all?

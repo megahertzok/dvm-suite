@@ -1,7 +1,7 @@
 """Installs DVM programs and prepares the machine, through the root jobs in dvm-job."""
 import json, os, re, shutil, subprocess, threading, time
 
-JOBS = ('install', 'uart', 'reboot', 'firmware', 'check', 'manager')
+JOBS = ('install', 'uart', 'reboot', 'firmware', 'check', 'manager', 'tunnel-on', 'tunnel-off')
 PROGRAMS = {'fne': 'dvmfne', 'host': 'dvmhost', 'bridge': 'dvmbridge', 'patch': 'dvmpatch'}
 LOGS = '/var/log/dvm-job'
 COMMIT = 'a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c'      # keep the same as dvm-job

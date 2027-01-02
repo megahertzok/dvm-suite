@@ -1,10 +1,10 @@
 # When something is wrong
 
-Start with **Diagnose**. It checks every link in order. Fix the first red one, and the ones after it often clear.
+Start with **Overview**. It checks every link in order. Fix the first red one, and the ones after it often clear.
 
 | Circle | It means | If it is red |
 |---|---|---|
-| Board | The serial port is there | Reseat the board. Check the port on **Channel**. Free the Pi's port under **System**. |
+| Board | The serial port is there | Reseat the board. Check the port on **Channel**. Free the Pi's port under **System**, if it offers that. |
 | dvmhost | The program runs | Start it. If it stops again, read the last lines of the log. |
 | Firmware | The board answers | **Channel**, then **Identify the board**. |
 | Link | The site logged in to the FNE | Check the address, and that UDP 62031 is open. |

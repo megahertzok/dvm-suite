@@ -124,7 +124,7 @@ try:
     try:
         H.post('https://127.0.0.1:18601', '0' * 64, '/hub/poll', {}); fooled = True
     except H.Denied as e:
-        fooled = 'not your suite' not in str(e)
+        fooled = 'not your DVM Center' not in str(e)
     ok('a machine will not talk to an impostor suite', not fooled)
     ok('a stranger cannot pose as a machine', api('poll', pre='/hub/', id=node[0]['id'], token='nope')['code'] == 403)
     keep = list(jar); jar.clear()

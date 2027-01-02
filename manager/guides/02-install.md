@@ -21,20 +21,24 @@ sudo ./install.sh
 
 Only DVM Manager is installed so far.
 
-## Let it install DVM
+## Add what this machine should do
 
-1. Pick the radio side: a hotspot hat, a USB board, a V.24 board, or no radio.
-2. Leave **Run the FNE and KMF here** ticked if this machine does everything.
-3. Press **Next**. It downloads ready-made DVM programs from GitHub, checks them, and shows the progress. If there are none for your machine it builds them, which is slow on a Pi. You can close the page and come back.
-4. Enter a name, a frequency you are licensed for, and the NAC.
-5. Read DVM's terms and accept them. It will not start without that.
-6. With a hat, it offers a reboot to free the Pi's serial port. Take it, then sign in again.
+1. Open **Applications**. On a new machine, the first page is the same list.
+2. Press **Install** on one. It downloads the ready-made program from GitHub, checks it, and shows the progress. If there is none for your machine it builds it, which is slow on a Pi. You can close the page and come back.
+3. Answer the few questions that follow:
+   - **DVM-FNE**: a name for the machine, and whether you want DVM-EKC too.
+   - **DVM-Host**: the board, a frequency you are licensed for, and the NAC. If DVM-FNE is on the same machine, they connect by themselves. If not, paste a join code from the machine that has it.
+   - **DVM-EKC**: nothing. It turns on inside DVM-FNE.
+4. Read DVM's terms and accept them. It will not start without that.
+5. With a hat, it offers a reboot to free the Pi's serial port. Take it, then sign in again.
 
-**It worked if** the FNE and Link circles are green on **Diagnose**.
+**It worked if** the DVM-FNE and Link circles are blue on **Overview**.
+
+**Remove** takes an application off the menu and stops it. Its settings stay, so adding it again brings them back.
 
 ## Every machine after the first
 
-Use the suite, and you never touch GitHub again. See *Run several machines from one page*.
+Use DVM Center, and you never touch GitHub again. See *Run several machines from one page*.
 
 ## Options
 

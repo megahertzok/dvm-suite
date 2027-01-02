@@ -1,6 +1,6 @@
 # DVM Manager
 
-A web page that installs, sets up and troubleshoots a [DVMProject](https://github.com/DVMProject) radio system. Install it first. It installs the FNE, KMF, dvmhost, bridge and patch for you.
+A web page that installs, sets up and troubleshoots a [DVMProject](https://github.com/DVMProject) radio system. Install it first. Then pick what the machine should do, and it installs that: DVM-FNE, DVM-Host, DVM-EKC (key management), DVM-Bridge or DVM-Patch. Any machine can also be promoted to **DVM Center**, which manages the others.
 
 Built on DVMProject's work, but separate from it and unofficial. See [CREDITS.md](../CREDITS.md).
 
@@ -29,12 +29,14 @@ It prints an address and a setup code. Open the address and follow the page. Ful
 | [Your first rekey](guides/04-first-rekey.md) | Keys, keyloader, codeplug, and the rekey itself |
 | [Rekey over IP](guides/05-rekey-over-ip.md) | For radios with a KMF IP address |
 | [Keys](guides/06-keys.md) | Changing keys, lost radios, how keys are protected |
-| [When something is wrong](guides/07-troubleshoot.md) | Reading Diagnose, logs, and unidentified messages |
+| [When something is wrong](guides/07-troubleshoot.md) | Reading Overview, logs, and unidentified messages |
 | [V.24](guides/08-v24.md) | Quantar and GTR |
-| [Several machines](guides/09-suite.md) | The suite, adding machines, moving the FNE |
+| [Several machines](guides/09-suite.md) | DVM Center, adding machines, moving the FNE |
 | [Bridge and patch](guides/10-bridge-patch.md) | Analog audio, and linking talkgroups |
 | [Talkgroups and sites](guides/11-network.md) | Talkgroups, sites, other networks, direct commands |
 | [Integrations](guides/12-integrations.md) | MQTT, syslog and the API |
+| [Updates](guides/16-updates.md) | The page, the DVM programs and the hat firmware |
+| [Remote access](guides/17-remote.md) | Your own web address, and passkeys |
 | [What it cannot do yet](guides/13-limits.md) | Known gaps |
 | [Check a deployment](guides/14-check-deployment.md) | Grade a setup, and get help from a person or an AI |
 
@@ -43,17 +45,19 @@ It prints an address and a setup code. Open the address and follow the page. Ful
 The web page runs as its own user, not as root. Its sudo rule allows only these:
 
 - start, stop and restart the four DVM programs
-- run the fixed jobs in [dvm-job](dvm-job): install or update DVM, update DVM Manager, flash the hat, free the Pi's serial port, and reboot
+- run the fixed jobs in [dvm-job](dvm-job): install or update DVM, update DVM Manager, flash the hat, free the Pi's serial port, turn the Cloudflare tunnel on or off, and reboot
 
 The FNE gets one network right so it can make its tunnel for rekeying over IP.
 
 ## Tests
 
 ```bash
+python3 tests/test_job.py
 python3 tests/test_tracker.py
 python3 tests/test_reset.py
 python3 tests/test_board.py
 python3 tests/test_live.py  /folder/with/dvm-programs
+python3 tests/test_remote.py /folder/with/dvm-programs
 sudo python3 tests/test_suite.py /folder/with/dvm-programs /path/to/radio
 ```
 

@@ -2,7 +2,7 @@
 
 ## Add a talkgroup
 
-1. **Network**, then **Add a talkgroup**.
+1. **Talkgroups and sites**, then **Add a talkgroup**.
 2. Give it a number and a name.
 3. Choose **Encrypted only** to keep clear calls off it.
 4. Save. It works right away.
@@ -11,9 +11,9 @@
 
 ## Connect another site
 
-1. On the FNE: **Network**, then **Connect another site**. Enter an address the site can reach.
+1. On the FNE: **Talkgroups and sites**, then **Connect another site**. Enter an address the site can reach.
 2. Forward UDP 62031 to the FNE if the site is outside your network.
-3. On the site's machine, choose the board, untick the FNE, and paste the code.
+3. On the site's machine, add DVM-Host under **Applications**, and paste the code.
 
 The code carries the link password and key. Treat it like a password.
 
@@ -26,7 +26,7 @@ You can give a machine its own password there. You can also let it fetch voice k
 ## Link to another network's FNE
 
 1. Ask its owner for the address, port, an ID for your FNE, the password, and the link key.
-2. **Network**, then **Link to an FNE**, and enter them.
+2. **Talkgroups and sites**, then **Link to an FNE**, and enter them.
 
 ## Direct commands
 

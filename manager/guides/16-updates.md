@@ -5,7 +5,7 @@
 | Item | Where it comes from | What stops meanwhile |
 |---|---|---|
 | DVM Manager | The `dvm-suite` folder on this machine, by `git pull` | The page, for a few seconds |
-| DVM programs: the FNE, dvmhost, the bridge and the patch | Ready-made from GitHub: DVMProject's source with our fixes | Radios drop for a few seconds at the end, when the changed programs restart |
+| DVM programs: DVM-FNE, DVM-Host, DVM-Bridge and DVM-Patch | Ready-made from GitHub: DVMProject's source with our fixes | Radios drop for a few seconds at the end, when the changed programs restart |
 | Hat firmware | DVMProject's dvmfirmware-hs, already built and included | The radio side, for about two minutes |
 
 Press **Check now** to look for a newer DVM Manager. Nothing installs by itself.

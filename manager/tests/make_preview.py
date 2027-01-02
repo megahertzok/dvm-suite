@@ -28,11 +28,11 @@ host+=[(-60,'I','P25, PDU (Packet Data Unit), KMM (Key Management Message), bloc
 for n,r in (('FNE',fne),('HOST',host)):
     open(D+'/log/'+f(n),'a').write('\n'.join(T.lines(now,sorted(r,key=lambda x:x[0])))+'\n')
 time.sleep(3)
-o={k:api(k) for k in ('hello','overview','rekeys','radios','keys','channel','network','files','system','link','feeds','control','peers','help','report','unknown','updates')}
+o={k:api(k) for k in ('hello','overview','rekeys','radios','keys','channel','network','files','system','link','feeds','control','peers','help','report','unknown','updates','remote')}
 for w in ('bridge','patch'): o['extra:'+w]=api('extra',which=w)
 N=time.time(); o['hello']['hub']=True; o['system'].update(installed=['fne','host'],model='Raspberry Pi 4 Model B',pi=True,uart=True)
 for w in ('bridge','patch'): o['extra:'+w]['installed']=w=='patch'
-o['hub']=dict(on=True,nodes=[dict(id='a'*12,name='SERVER',online=True,seen=N,info=dict(role='fne',model='x86_64',services=dict(fne=True),installed=['fne'])),dict(id='b'*12,name='TOWER',online=True,seen=N,info=dict(role='host',model='Raspberry Pi 4 Model B',services=dict(host=True),installed=['host'])),dict(id='c'*12,name='raspberrypi',online=True,seen=N,info=dict(model='Raspberry Pi 4 Model B',services={},installed=[]))])
+o['center']=dict(on=True,me=dict(api('center')['me'],name='BENCH',model='Raspberry Pi 4 Model B',waiting=2,bad=[],heard=3,calls=12),nodes=[dict(id='a'*12,name='SERVER',online=True,seen=N,info=dict(role='fne',ekc=True,model='Virtual machine',services=dict(fne=True),calls=41,heard=17)),dict(id='b'*12,name='TOWER',online=True,seen=N,info=dict(role='host',model='Raspberry Pi 4 Model B',services=dict(host=True,bridge=True),calls=29,heard=14)),dict(id='c'*12,name='raspberrypi',online=True,seen=N,info=dict(model='Raspberry Pi 4 Model B',services={},installed=[]))])
 o['unknown']['rows']=[dict(src='host',at=N-300,tag='RF',text='P25, TSDU (Trunking System Data Unit), unhandled LCO, mfId = $90, lco = $3C',raw=['0000:  3C 90 00 1A 00 BC 4F 00 00 00 7E 21'])]
 o['log']=api('log',after=0); o['log']['rows']=[r for r in o['log']['rows'] if r['lvl']!='D'][-260:]
 o['settings:host']=api('settings',which='host'); o['settings:fne']=api('settings',which='fne')
@@ -46,6 +46,8 @@ JL=dict(manager=G('manager'),install=G('install',at=N-90000),check=G('check',at=
 o['updates']=dict(manager=dict(commit='e54e0500',date='2027-01-01',source='/home/pi/dvm-suite/manager',history=C['manager'],check=dict(at=N-600,update=False,changes=[],new=[],programs=[])),
  dvm=dict(update=True,release='2026-11-28',installed=['fne','host'],new=C['programs'][:1],touched=['fne','host'],history=C['programs'],ready=7.4),jobs=JL,
  firmware=dict(release='2026-12-07',state='old',why='',dual=False,port='/dev/ttyAMA0',text='Digital Voice Modem DSP Hotspot [MMDVM_HS_Hat] (ADF7021, DMR, P25, TCXO 14.7456, CW Id) (build 00:44:09 Mar 11 2022)',saved=[dict(file='hat-20261230-101500.bin',text='Digital Voice Modem DSP Hotspot [MMDVM_HS_Hat] (build 00:44:09 Mar 11 2022)')]))
+o['remote']=dict(host='radio.example.com',on=True,up=True,saved=True,port=8445,passkeys=[dict(id='a',name='My phone',added=N-864000,used=N-3600),dict(id='b',name='Shop laptop',added=N-400000,used=N-90000)])
+o['system'].update(ekc=True,ports=['/dev/ttyAMA0'])
 o['strip']=dict(jobs=JL,update=True,waiting=2)
 o['system']['waiting']=2; o['sweep']=dict(state='done',points=pts,offset=400,best=400,ber=.21,low=-240,high=1040)
 s=json.dumps(o,separators=(',',':'))
@@ -57,5 +59,8 @@ const R=D.radios.radios,r=R.find(x=>x.rid==d.rid);
 if(p==='radios/new'||p==='radios/newkek'||p==='radios/sheet'){if(p!=='radios/sheet'||!sheets[d.rid])sheets[d.rid]={rid:d.rid,key:rnd(32),kid:kid++,sln:61440,kcv:rnd(3),kmf:9999999};const s=sheets[d.rid];if(!r)R.push({rid:d.rid,alias:d.alias,ip:'',kids:d.kids||[],enabled:true,canRekey:true,ukek:s.kcv,todo:[],ready:true});else Object.assign(r,{ukek:s.kcv,enabled:true,canRekey:true,todo:[],ready:true});return s}
 if(p==='radios/delete')D.radios.radios=R.filter(x=>x!==r);if(p==='radios/retire')Object.assign(r,{enabled:false,canRekey:false,ukek:null,ready:false,todo:['Radio is disabled']});
 if(p==='board')return{kind:'dvm',proto:4,text:'Digital Voice Modem DSP Hotspot [MMDVM_HS_Hat] (ADF7021, DMR, P25, TCXO 14.7456, CW Id) (build 00:44:09 Mar 11 2022)',dual:false,old:true};if(p==='keys/add'||p==='keys/reveal')return{key:rnd(32),kcv:rnd(3)};if(p==='network/join')return{code:'DVM1.sample-code-only'};if(p==='files/get')return{text:'# The real page shows the file here.\\n',versions:[]};return{file:'',count:0,text:''}}}</script>'''%s
-h=open(M+'/static/index.html').read().replace('<!--DEMO-->',shim).replace('<title>DVM Manager</title>','<title>DVM Manager</title>\n<meta name="claude:search" content="Clickable prototype of DVM Manager, a web interface for a P25 hotspot and network built on DVMProject. Shows a troubleshooting chain from radio board to rekey, a rekey message ladder, radios, encryption key management, channel tuning, settings and logs. Dark teal control panel with sample data.">')
+import base64
+h=open(M+'/static/index.html').read()
+for w in (300,400,500): h=h.replace('/fonts/roboto-%d.woff2'%w,'data:font/woff2;base64,'+base64.b64encode(open(M+'/static/fonts/roboto-%d.woff2'%w,'rb').read()).decode())
+h=h.replace('<!--DEMO-->',shim).replace('<title>DVM Manager</title>','<title>DVM Manager</title>\n<meta name="claude:search" content="Clickable prototype of DVM Manager, a web interface for a P25 hotspot and network built on DVMProject. Shows a troubleshooting chain from radio board to rekey, a rekey message ladder, radios, encryption key management, channel tuning, settings and logs. Core blue and warm grey control panel with sample data.">')
 open(os.path.join(M,'..','manager-preview.html'),'w').write(h); print(len(h)); p.terminate(); p.wait()

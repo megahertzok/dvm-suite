@@ -1,4 +1,4 @@
-"""One DVM Manager looking after others, the way a vCenter looks after hosts.
+"""One DVM Manager looking after others, the way a vCenter looks after hosts. The one in charge is the DVM Center.
 
 Machines dial out to the suite and wait for work, so they can sit behind a home
 router. A machine checks the suite's certificate against the fingerprint in its
@@ -123,7 +123,7 @@ class Hub:
         if nid not in self.nodes:
             return 404, {'error': 'No such machine.'}
         if not self.online(nid):
-            return 400, {'error': self.nodes[nid]['name'] + ' is not connected to the suite right now.'}
+            return 400, {'error': self.nodes[nid]['name'] + ' is not connected to DVM Center right now.'}
         n = secrets.token_hex(8)
         with self.lock:
             self.queue.setdefault(nid, []).append(dict(n=n, path=path, d=d, sid=self.sids.get((sid, nid))))
@@ -149,7 +149,7 @@ def parse(code):
         assert re.fullmatch(r'https://[A-Za-z0-9.-]{1,253}:\d{1,5}', j['u']) and re.fullmatch(r'[0-9a-f]{64}', j['f']) and re.fullmatch(r'[0-9a-f]{32}', j['t'])
         return j
     except Exception:
-        raise ValueError('That suite code is not valid. Copy the whole thing.')
+        raise ValueError('That center code is not valid. Copy the whole thing.')
 
 
 class Denied(Exception):
@@ -164,12 +164,12 @@ def post(url, pin, path, body, timeout=HOLD + 15):
     try:
         c.connect()
         if hashlib.sha256(c.sock.getpeercert(True)).hexdigest() != pin:
-            raise Denied('The machine at that address is not your suite. Its certificate does not match.')
+            raise Denied('The machine at that address is not your DVM Center. Its certificate does not match.')
         c.request('POST', path, json.dumps(body).encode(), {'X-DVM': '1', 'Content-Type': 'application/json'})
         r = c.getresponse()
         data = json.loads(r.read() or b'{}')
         if r.status != 200:
-            raise Denied(data.get('error', 'The suite said no.'))
+            raise Denied(data.get('error', 'DVM Center said no.'))
         return data
     finally:
         c.close()
@@ -188,7 +188,7 @@ class Agent(threading.Thread):
         try:
             r = post(j['u'], j['f'], '/hub/join', dict(t=j['t'], name=self.app.settings.get('name') or socket.gethostname()), 15)
         except OSError as e:
-            raise ValueError('Could not reach the suite at %s (%s).' % (j['u'], e))
+            raise ValueError('Could not reach DVM Center at %s (%s).' % (j['u'], e))
         except Denied as e:
             raise ValueError(str(e))
         self.app.settings['suite_link'] = dict(url=j['u'], pin=j['f'], id=r['id'], token=r['token'])
@@ -229,4 +229,4 @@ class Agent(threading.Thread):
             except Denied as e:
                 self.state, self.error = 'down', str(e); time.sleep(20)
             except (OSError, ValueError, http.client.HTTPException) as e:
-                self.state, self.error = 'down', 'Cannot reach the suite (%s).' % e; time.sleep(5)
+                self.state, self.error = 'down', 'Cannot reach DVM Center (%s).' % e; time.sleep(5)

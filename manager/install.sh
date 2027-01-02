@@ -7,7 +7,7 @@
 # installs the rest: the FNE, dvmhost, the bridge and the patch.
 #
 # Options:
-#   --join CODE       join a DVM Suite, and run the rest of the setup from there
+#   --join CODE       join a DVM Center, and run the rest of the setup from there
 #   --local-only      do not open the web page to the network (use an SSH tunnel)
 #   --port N          web page port (default 8443)
 #   --binaries DIR    use DVM programs already built for this machine
@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" = 0 ] || die "run it with sudo"
 [[ $PORT =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || die "the port must be 1024 to 65535"
-[[ $JOIN =~ ^[A-Za-z0-9._-]*$ ]] || die "that suite code is not valid"
+[[ $JOIN =~ ^[A-Za-z0-9._-]*$ ]] || die "that center code is not valid"
 command -v apt-get >/dev/null || die "this needs a Debian-based system"
 command -v systemctl >/dev/null || die "this needs systemd"
 
@@ -86,7 +86,7 @@ SUDO=$(mktemp)
   printf 'dvm ALL=(root) NOPASSWD:'
   sep=' '
   for a in start stop restart; do for u in dvmfne dvmhost dvmbridge dvmpatch; do printf '%s/usr/bin/systemctl %s %s' "$sep" "$a" "$u"; sep=', '; done; done
-  for j in install uart reboot firmware check manager; do printf ', /usr/bin/systemctl start --no-block dvm-job@%s.service' "$j"; done
+  for j in install uart reboot firmware check manager tunnel-on tunnel-off; do printf ', /usr/bin/systemctl start --no-block dvm-job@%s.service' "$j"; done
   echo
 } > "$SUDO"
 visudo -cqf "$SUDO" || die "could not make a valid sudo rule"
@@ -125,6 +125,27 @@ Description=DVM Manager job: %i
 [Service]
 Type=oneshot
 ExecStart=/opt/dvm/manager/dvm-job %i
+UNIT
+
+cat > /etc/systemd/system/dvm-tunnel.service <<'UNIT'
+# Remote access. Off until it is set up on the Remote access page.
+[Unit]
+Description=DVM Manager Cloudflare tunnel
+After=network-online.target dvm-manager.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+DynamicUser=yes
+LoadCredential=token:/etc/dvm-tunnel/token
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file %d/token
+TimeoutStartSec=60
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
 UNIT
 
 unit() { # name, description, config, extra lines
@@ -179,7 +200,7 @@ for _ in $(seq 20); do [ -f /etc/dvm/setup-code ] || [ -f /etc/dvm/manager.json 
 
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
-if [ -n "$JOIN" ]; then echo "This machine is joining your DVM Suite. Go to its Machines page to finish."; echo; fi
+if [ -n "$JOIN" ]; then echo "This machine is joining your DVM Center. Open All machines there to finish."; echo; fi
 if [ "$LISTEN" = 127.0.0.1 ]; then
   echo "On your own computer run:  ssh -L $PORT:127.0.0.1:$PORT you@this-machine"
   echo "Then open                  https://127.0.0.1:$PORT"

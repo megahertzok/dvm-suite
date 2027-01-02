@@ -28,7 +28,7 @@ class More:
             have = open(os.path.join(self.services.bindir, 'commit')).read().strip()
         except OSError:
             have = ''
-        return dict(jobs.machine(), update=bool(have and have != jobs.BUILD), waiting=self.updates_waiting(have), release=jobs.RELEASE, installed=self.jobs.installed(), plan=self.settings.get('plan'), role=self.settings.get('role'), extras=self.extras())
+        return dict(jobs.machine(), update=bool(have and have != jobs.BUILD), waiting=self.updates_waiting(have), release=jobs.RELEASE, installed=self.jobs.installed(), ekc=self.has_ekc(), role=self.settings.get('role'), extras=self.extras())
 
     # ---- updates -----------------------------------------------------------------
     def fw(self):
@@ -73,7 +73,7 @@ class More:
     def job_list(self):
         """Each job's last run, without its log, for the strip at the top of every page."""
         out = {}
-        for j in ('manager', 'install', 'firmware', 'check', 'uart'):
+        for j in ('manager', 'install', 'firmware', 'check', 'uart', 'tunnel-on', 'tunnel-off'):
             s = self.jobs.status(j)
             if s['ran']:
                 out[j] = {k: v for k, v in s.items() if k != 'log'}
@@ -99,8 +99,17 @@ class More:
         return self.job('firmware', ('flash', 'MMDVM_HS_Dual_Hat' if d.get('dual') else 'MMDVM_HS_Hat', f['port']))
 
     def brief(self):
-        """What a joined machine tells its suite about itself. No secrets."""
-        return dict(name=self.settings.get('name') or os.uname().nodename, role=self.settings.get('role'), model=jobs.machine()['model'] or os.uname().machine,
+        """What a joined machine tells its DVM Center about itself. No secrets."""
+        now, ev, sy = time.time(), self.events, self.system_info()
+        with ev.lock:
+            calls = [c for c in ev.calls if now - c['at'] < 3600]
+            heard = sum(1 for x in ev.radios.values() if now - x.get('last', 0) < 3600)
+            ber = ev.quality[-1]['ber'] if ev.quality else None
+        bad = []
+        if self.roles():
+            bad = [c['title'] for c in self.overview()['chain'] if c['state'] == 'fail']
+        return dict(ekc=self.has_ekc(), trust=bool(self.settings.get('trust_center')), waiting=sy['waiting'], version=jobs.manager_version()['date'], bad=bad[:4],
+                    calls=len(calls), talking=sum(1 for c in calls if c.get('live')), heard=heard, ber=ber, name=self.settings.get('name') or os.uname().nodename, role=self.settings.get('role'), model=jobs.machine()['model'] or os.uname().machine,
                     services={w: self.services.status(w)['running'] for w in self.roles() + self.extras()}, installed=self.jobs.installed(),
                     locked=self.locked(), claimed='admin' in self.settings)
 
@@ -176,6 +185,41 @@ class More:
 
     def extras(self):
         return tuple(w for w in ('bridge', 'patch') if w in (self.settings.get('extras') or []))
+
+    # ---- remote access ----------------------------------------------------------
+    def remote(self):
+        r = self.settings.get('remote') or {}
+        on = False
+        if self.services.mode != 'process':
+            on = 'ActiveState=active' in subprocess.run(['systemctl', 'show', 'dvm-tunnel', '-p', 'ActiveState'], capture_output=True, text=True, timeout=10).stdout
+        return dict(host=r.get('host', ''), on=bool(r.get('on')), up=on, saved=bool(r.get('saved')), port=self.public_port,
+                    passkeys=[{k: x.get(k) for k in ('id', 'name', 'added', 'used')} for x in self.pk.all()])
+
+    def remote_save(self, d):
+        r = dict(self.settings.get('remote') or {})
+        host = str(d.get('host') or '').strip().lower().removeprefix('https://').strip('/')
+        if not re.fullmatch(r'(?=.{4,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+', host) or re.fullmatch(r'[\d.]+', host):
+            raise UserError('Enter the public name you set in Cloudflare, like radio.example.com.')
+        typed = str(d.get('token') or '').strip()
+        m = re.search(r'eyJ[A-Za-z0-9_=-]{40,}', typed)
+        if not m and (typed or not r.get('saved')):
+            raise UserError('Paste the tunnel token from Cloudflare. It starts with eyJ. The whole install command works too.')
+        if m:
+            self.write('tunnel.token', m[0] + '\n', keep=False)
+        self.settings['remote'] = dict(host=host, on=True, saved=True)
+        self.save_settings()
+        self.job('tunnel-on')
+
+    def remote_off(self):
+        self.settings['remote'] = dict(self.settings.get('remote') or {}, on=False)
+        self.save_settings()
+        self.job('tunnel-off')
+
+    def passkey_link(self):
+        host = (self.settings.get('remote') or {}).get('host')
+        if not host:
+            raise UserError('Set up the public address first. A passkey belongs to that address.')
+        return dict(link=self.pk.make_link(host, 'admin'))
 
     def install(self, d):
         want = self.jobs.installed() if d.get('update') else [w for w in d.get('want') or [] if w in jobs.PROGRAMS]

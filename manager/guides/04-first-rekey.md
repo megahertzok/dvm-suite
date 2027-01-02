@@ -6,9 +6,10 @@ Use a radio you can afford to mess up. A rekey changes the keys inside it. Save 
 
 ## 1. Make the keys
 
-1. Open **Keys** and press **Add a key**. Use a throwaway: name it Bench test, key ID `512` DEC (`200` HEX), CKR `200` DEC (`C8` HEX). Leave the key blank to get a random one.
-2. Open **Radios** and press **Add a radio**. Enter its radio ID and a name.
-3. Keep the load sheet open. It has everything you type in the next step.
+1. If the menu has no **DVM-EKC**, add it under **Applications**.
+2. Open **Keys** and press **Add a key**. Use a throwaway: name it Bench test, key ID `512` DEC (`200` HEX), CKR `200` DEC (`C8` HEX). Leave the key blank to get a random one.
+3. Open **Radios** and press **Add a radio**. Enter its radio ID and a name.
+4. Keep the load sheet open. It has everything you type in the next step.
 
 Do not add your real voice keys yet. The KMF sends a radio every AES-256 key it is allowed to have.
 
@@ -42,9 +43,11 @@ These are APX CPS names. A question mark means it is a best guess, so write down
 3. On an APX portable, find **Reky** in the menu, press the button under it, then PTT.
 4. Hold still for up to a minute.
 
-You should see, in order: the radio asked, it answered the warm start, the temporary key was accepted, it answered the rekey, key 512 dec (0200 hex) was accepted, and it switched.
+You should see, in order: the radio asked, it answered the warm start, the temporary key was accepted, it answered the rekey, key 512 dec (0200 hex) was accepted, and it switched to the new keys.
 
-**It worked if** the encrypted channel talks now.
+**It worked if** the encrypted channel talks now. The radio has its keys as soon as the key is accepted. The switch message after that only closes the rekey.
+
+Motorola's guides say a failed rekey gives a bad-key tone and **Rekey fail**. They do not say what the radio shows when it works.
 
 ## If it does not
 
@@ -57,9 +60,10 @@ You should see, in order: the radio asked, it answered the warm start, the tempo
 | Radio missed some blocks, sent just those again | Part of the message was lost on the air | Nothing. It tries up to 4 times. |
 | The temporary key is rejected | The UKEK does not match | Show the load sheet and load it again |
 | The temporary key is accepted, then the voice key fails to decrypt | The DVM build is old | **Updates**, then **Update and restart** |
+| The key is accepted, but the radio never switches | DVM programs older than build 6 never sent that message | **Updates**, then **Update and restart** |
 | The radio says denied, and the KMF has no UKEK | No UKEK for that radio ID | **Radios**, **Manage**, **New UKEK**, then load it |
 | Ran out of time while blocks were being lost | Weak signal partway | Stand 10 to 20 feet away with both antennas on, get errors under 1%, and retry |
 
-Still stuck? Turn on **Detailed KMF log** under **Network**, try once more, and read the log.
+Still stuck? Turn on **Detailed log** under **Key settings**, try once more, and read the log.
 
 DVM cannot push a rekey. The radio has to ask.
