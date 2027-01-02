@@ -73,7 +73,12 @@ int main(int c, char** v) {
     bool any = false; for (uint32_t i = 1; i < b.size(); i++) { DataBlock d; if (d.decode(b[i].data(), h)) { printf("%s%u", any ? "," : "", d.getSerialNo()); any = true; } }
     printf("\n"); return 0;
   }
-  if (c == 4 && !strcmp(v[1], "spoil")) { Blocks b = split(v[2]); for (uint32_t i : list(v[3])) for (auto& x : b[i + 1]) x ^= 0x5A; join(b, NAC); return 0; }
+  if (c == 4 && !strcmp(v[1], "spoil")) { 
+    // a wrecked block can pass its 9 bit check by luck, so keep going until it does not
+    Blocks b = split(v[2]); DataHeader h; h.decode(b[0].data()); DataBlock d;
+    for (uint32_t i : list(v[3])) { auto was = b[i + 1]; for (uint32_t k = 1; k < 200; k++) { b[i + 1] = was; for (uint32_t j = 0; j < was.size(); j++) b[i + 1][j] ^= (uint8_t)((k * 73 + j * 151) ^ (j * k)); if (!d.decode(b[i + 1].data(), h)) break; } }
+    join(b, NAC); return 0;
+  }
   if (c == 4 && !strcmp(v[1], "part")) {
     Blocks b = split(v[2]), o; std::set<uint32_t> l = list(v[3]); DataHeader h; h.decode(b[0].data()); h.setFullMessage(false); h.setBlocksToFollow(l.size());
     o.push_back(std::vector<uint8_t>(P25_PDU_FEC_LENGTH_BYTES, 0)); h.encode(o[0].data()); for (uint32_t i : l) o.push_back(b[i + 1]); join(o, NAC); return 0;
