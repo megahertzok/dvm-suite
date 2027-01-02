@@ -23,7 +23,7 @@ OTAR = [
     (r'no UKEK found for rekey request, llId = (?P<rid>\d+)', 'ukek', 'fail', 'KMF has no UKEK for this radio',
      'Add a UKEK for this radio ID under Keys, then load the same key into the radio with your keyloader.'),
     (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$02', 'request', 'fail', 'Radio asked, but says it has no UKEK',
-     'The UKEK is not in the radio any more, or never was. Open Radios, Manage, Show load sheet, and load it again with your keyloader. Erasing the keys in the radio erases its UKEK too.'),
+     'The UKEK is not in the radio any more, or never was. Open Radios, Manage, Show load sheet, and load it again with your keyloader. Then turn on Infinite UKEK Retention in CPS, under Secure Wide, or a battery change can erase it again.'),
     (r'HELLO \(Hello\), llId = (?P<rid>\d+), flag = \$\w+ \((?P<why>.*?)\), auth = (?P<auth>\d)', 'request', 'ok', 'Radio asked for a rekey', ''),
     (r'WARM_START_CMD .*RSI = (?P<rid>\d+), temporaryKId = \$(?P<kid>\w+)', 'warm', 'wait', 'Warm start sent, waiting on the radio', ''),
     (r'REKEY_ACK .*llId = (?P<rid>\d+), ackMessageId = \$20', 'warm', 'ok', 'Radio answered the warm start', ''),

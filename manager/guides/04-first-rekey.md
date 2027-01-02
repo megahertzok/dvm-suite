@@ -29,12 +29,16 @@ These are APX CPS names. A question mark means it is a best guess, so write down
 
 | Where | Setting |
 |---|---|
-| Secure Wide | Secure Operation: Hardware. OTAR Operation: one that includes ASTRO. User Selectable Rekey Request: on. |
+| Secure Wide | **Infinite UKEK Retention: on.** Infinite Key Retention: off. CPS allows only one. Secure Operation: Hardware. OTAR Operation: one that includes ASTRO. User Selectable Rekey Request: on. |
 | ASTRO OTAR Profile | Individual ASTRO OTAR Radio ID: the radio ID. Both security levels: Basic (?). |
 | Data Profiles | Conventional. Packet Data Mode: FNE (?). ARS: Disabled. |
 | Conventional System | The radio ID, and that data profile. |
 | Conventional Personality | Strapped secure, that OTAR profile, and the key slot with CKR 200 dec (C8 hex). |
 | Menu or a button | Rekey Request. |
+
+With Infinite UKEK Retention, a battery change clears the voice keys and keeps the UKEK, so the radio can ask for its keys again. With both settings off, everything is gone about 30 seconds after the battery comes out, and the radio needs the keyloader.
+
+Load the UKEK after you write this codeplug, not before. To prove it stuck, take the battery out for two minutes, then ask for a rekey.
 
 ## 4. Ask for the rekey
 
@@ -61,7 +65,7 @@ Motorola's guides say a failed rekey gives a bad-key tone and **Rekey fail**. Th
 | The temporary key is rejected | The UKEK does not match | Show the load sheet and load it again |
 | The temporary key is accepted, then the voice key fails to decrypt | The DVM build is old | **Updates**, then **Update and restart** |
 | The key is accepted, but the radio never switches | DVM programs older than build 6 never sent that message | **Updates**, then **Update and restart** |
-| Radio asked, but says it has no UKEK | The UKEK was erased from the radio, or never loaded | Load it again from the load sheet, then read the radio back to check CKR 61440 dec (F000 hex) is there |
+| Radio asked, but says it has no UKEK | The UKEK was erased, never loaded, or lost with a battery change because Infinite UKEK Retention was off | Load it again from the load sheet, then read the radio back to check CKR 61440 dec (F000 hex) is there |
 | The radio says denied, and the KMF has no UKEK | No UKEK for that radio ID | **Radios**, **Manage**, **New UKEK**, then load it |
 | Ran out of time while blocks were being lost | Weak signal partway | Stand 10 to 20 feet away with both antennas on, get errors under 1%, and retry |
 
