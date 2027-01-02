@@ -1,15 +1,15 @@
 {
- "build": "a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c-10",
+ "build": "a5ccc5131cc544fb6c427e288cadc7b0f2c72c4c-11",
  "files": {
   "amd64": {
-   "url": "https://github.com/megahertzok/dvm-suite/releases/download/programs-a5ccc513-10/dvm-amd64.tar.gz",
-   "size": 6482689,
-   "sha256": "dbe88820458735ff13f1d5165062e39eac1fad03d44397743922c0b1b4066a7e"
+   "url": "https://github.com/megahertzok/dvm-suite/releases/download/programs-a5ccc513-11/dvm-amd64.tar.gz",
+   "size": 6498357,
+   "sha256": "66dc7220e061bf02bc74dd6032698cdd2a7743300a0f483c292940a20563e8eb"
   },
   "arm64": {
-   "url": "https://github.com/megahertzok/dvm-suite/releases/download/programs-a5ccc513-10/dvm-arm64.tar.gz",
-   "size": 5819727,
-   "sha256": "cbc5da5a43c2d514ad05e9e04b48204fd107ef046763e8acc2ed394999418fa4"
+   "url": "https://github.com/megahertzok/dvm-suite/releases/download/programs-a5ccc513-11/dvm-arm64.tar.gz",
+   "size": 5833930,
+   "sha256": "02bdfd5f188d750471991c25a8f2d3cc3402a95c421013a15eccacaf8c064971"
   }
  }
 }
