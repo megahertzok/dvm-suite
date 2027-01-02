@@ -65,6 +65,7 @@ To add another one: put it in `PROGRAMS` in `dvmm/jobs.py` and in `dvm-job`, giv
 | `/etc/dvm/config.yml` | dvmhost settings |
 | `/etc/dvm/fne-config.yml` | FNE settings. The key file password in it reads `SEALED-BY-DVM-MANAGER`. That is correct. |
 | `/etc/dvm/key_container.ekc` | Keys, encrypted |
+| `/etc/dvm/kmf-message-numbers.dat` | The KMF's next outbound message number per radio, `rsi number` per line, written by the FNE (fix 9). Not secret. Deleting it only costs the next rekey if the radio has seen a higher number. |
 | `/etc/dvm/vault.json` | The key file password, sealed under the sign-in password |
 | `/run/dvm/fne-config.yml` | The working copy in memory. `dvmfne` reads this one. |
 | `/etc/dvm/history` | Last 15 versions of each file |
@@ -129,7 +130,7 @@ If one is broken, fix it before anything else.
 | Everything heard twice on V.24 | The station and DVM both repeat | Channel, DVM repeats what it hears |
 | FNE stops when a radio sends IP data | A DVM build without the fix below | `--binaries` was used |
 
-## Ten DVM bugs and gaps it works around
+## Fourteen DVM bugs and gaps it works around
 
 All are in release 2026-11-28. The patches are in `fixes/`. When one changes, follow *Shipping a new build* below.
 
@@ -143,6 +144,10 @@ All are in release 2026-11-28. The patches are in `fixes/`. When one changes, fo
 8. **The KMF never starts a rekey.** DVM only answers a radio's request. `fixes/8-kmf-starts-rekey.patch` adds `PUT /p25/kmf/rekey {dstId, peerId}` to the FNE REST API, which sends a clear Warm-Start to the radio through that peer, and logs `KMF-initiated rekey, RSI = <rid>, peer = <peer>`. The rest of the exchange is DVM's own. DVM Manager uses it for **Rekey now** and for **Rekey when heard** (`dvmm/fleet.py`): Motorola's Secure Communications guide says a conventional radio takes a rekey only right after it sends data or ends an inbound call, once per 10 minutes, so the page queues one and fires it on the next call end, data packet or command answer from that radio, and queues one by itself when a radio logs Unable to Decrypt.
 9. **dvmhost stops when asked for DMR affiliations while DMR is off.** DVM Manager refuses the request instead.
 10. **The FNE can stop writing the time on log lines**, after a race while it copies a site's log. `dvmm/events.py` reads lines without one.
+11. **The KMF's message numbers start over at every restart.** `P25OTARService::reserveOutboundMessageNumbers()` keeps the per-RSI outbound MN in memory, starting at 3. A radio remembers the highest MN it saw under each key and drops a lower one as a replay, silently: after an FNE restart a direct Rekey Command under a key the radio already holds gets no Rekey Ack at all, and the KMF times out. A warm start still works only because its temporary key is new. `fixes/9-kmf-ends-the-update.patch` writes the numbers to `kmf-message-numbers.dat` beside the key file on every reserve, reads them at first use, and starts a radio it has never numbered at `4096 + (minutes since the epoch & 0x3FFF)`, above anything a run that kept no record could have used. Seen 2027-01-02 on an APX 8000: FNE restarted 11:04:46, `reserved ... first = 3`, Rekey Command received in full, no answer.
+12. **Nothing tells the radio the update is over.** After the Changeover Response (or, with changeover off, after the last Rekey Ack) the KMF goes quiet, and an APX sits on *Please Wait*, waiting on the KMF, until its own timer runs out. The same patch sends a **Null Command** (KMM $00, response kind none, a message number, ENH MAC under the same voice key as the changeover; the factory has no class for it, so it is a bare `KMMFrame` header) from `write_KMM_Null_Command()`, logged as `NULL_CMD (Null Command), update complete, llId = <rid>, RSI = <rid>, MN = <n>`. Setting `master.kmf.nullAfterUpdate`, default true, on the Key settings page. `tests/test_hat.py` reads it off the air. Whether the real radio clears its screen on it is listed under *Not proven yet*.
+13. **A simplex site never sends its emergency alarm acknowledgment.** dvmhost answers `ISP_EMERG_ALRM_REQ` with `IOSP_ACK_RSP` (service $27, to the radio) the moment it is heard, and the log says so, but `ControlSignaling::writeRF_TSDU_SBF()` hands a TSDU to the modem only `if (m_p25->m_duplex)`. On a simplex hat the radio retries every 4 seconds and gives up. `fixes/10-simplex-ack-and-radio-monitor.patch` queues it on a simplex conventional site as well (trunking signaling still needs duplex). Seen 2027-01-02 on an APX 8000, alarms at 11:14:36, :40, :44, :49, all logged as acknowledged. The same fix class as 2 and 7: DVM assumes a repeater.
+14. **No radio monitor command, and the TSBK for it is wrong.** Neither REST API had one. The patch adds `radio-monitor` (with `txMult` 1 to 3) to `PUT /p25/rid` on both, the way check and inhibit are done. `IOSP_RAD_MON::encode()` forgot a shift, so source and target were added together; and DVM's decoder reads the request layout (target first) while the command is source first, so a command relayed from the FNE to dvmhost came out swapped on the air. The patch fixes the shift and swaps the two back in dvmhost's network path for an outbound RAD_MON. `tests/air.cpp` prints the monitored radio as `monitor=`.
 
 Not worked around, because it would need a new key file format and KMF: two keysets per CKR, a Key Loss Key, and group rekeys. DVM's EKC holds one keyset.
 
@@ -151,11 +156,13 @@ Not worked around, because it would need a new key file format and KMF: two keys
 - Raspberry Pi 4 with Debian 13: the installer, the build and a simplex MMDVM hat.
 - Flashing an MMDVM_HS_Dual_Hat from the page, and guided calibration with an APX 8000.
 - An APX 8000 on a conventional simplex channel, by radio ID: it registers, gets its IP address, asks for a rekey, accepts the warm start, takes an AES-256 voice key, and talks with it. Seen 2027-01-01 with build 5.
+- The same radio answering the changeover (`CHANGEOVER_RSP`, keyset 1 to 1) with build 6, 2027-01-02 10:58:01. It then sat on *Please Wait* (bug 12).
+- Its emergency alarm heard and logged by dvmhost, 2027-01-02. The acknowledgment did not go out (bug 13).
 
 ## Not proven yet
 
-- A real radio answering the changeover. Build 6 is the first that sends it.
 - Radio check, call alert, inhibit and a KMF-started rekey on a real APX. Build 7 and 8 are the first that send them; the pretend board answers them all.
+- The Null Command clearing an APX's *Please Wait* screen after a rekey, and the emergency alarm acknowledgment being accepted by an APX on a simplex hat. Build 10 is the first that sends either. Radio monitor on a real radio.
 - The dispatch console with a real radio. The bench test talks from one console channel to another through the FNE.
 - V.24 stations, and rekeying through one.
 
@@ -169,7 +176,7 @@ If a person gets one of these working, ask them to write it down here.
 | `dvmm/app.py` | Setup, channel, keys, radios, talkgroups, files, backup |
 | `dvmm/more.py` | Installs, linked machines, calibration, feeds, deployment check |
 | `dvmm/instances.py` | Every bridge, patch and console channel: its settings file, its process, its peer ID, and adopting the single ones of older versions |
-| `dvmm/console.py` | The dispatch console: PCM between the console bridges and the browsers, over a small WebSocket server |
+| `dvmm/console.py` | The dispatch console: PCM between the console bridges and the browsers, over a small WebSocket server; emergencies (alarm, acknowledge, clear, radio monitor) |
 | `dvmm/fleet.py` | Radio commands, rekey when heard, bulk actions, sites, what is trunking-only, settings categories |
 | `dvmm/groups.py` | Nested groups of radios, talkgroups and keys, kept in `manager.json` |
 | `dvmm/hub.py` | DVM Center, and the line a joined machine keeps open to it |

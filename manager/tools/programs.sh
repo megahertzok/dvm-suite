@@ -12,7 +12,7 @@ apt-get update -q
 apt-get install -y -q git ca-certificates cmake g++ make libssl-dev zlib1g-dev
 W=/build; rm -rf "$W"; git clone -q https://github.com/DVMProject/dvmhost "$W/dvmhost"
 git -C "$W/dvmhost" checkout -q "$COMMIT"
-for f in "$HERE"/fixes/*.patch; do git -C "$W/dvmhost" apply "$f"; echo "Applied $(basename "$f")"; done
+for f in $(ls "$HERE"/fixes/*.patch | sort -V); do git -C "$W/dvmhost" apply "$f"; echo "Applied $(basename "$f")"; done
 # The same source gives the same bytes, so machines can tell which programs really changed.
 SOURCE_DATE_EPOCH=$(git -C "$W/dvmhost" log -1 --format=%ct); export SOURCE_DATE_EPOCH
 cmake -S "$W/dvmhost" -B "$W/build" -DENABLE_TUI_SUPPORT=0 -DCMAKE_BUILD_TYPE=Release >/dev/null

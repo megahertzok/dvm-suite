@@ -1,81 +1,352 @@
 {
  "about": "What each version brought, newest first. Raise n by one. 'programs' n is FIXES in dvm-job. 'in' lists what has to be updated: fne, host, bridge, patch.",
  "programs": [
-  {"n": 8, "date": "2027-01-02", "in": ["fne"],
+  {
+   "n": 10,
+   "date": "2027-01-02",
+   "in": [
+    "fne",
+    "host"
+   ],
+   "matters": "Yes. The emergency button on a simplex site, the Please Wait screen after a rekey, and rekeys after the FNE restarts all depend on it.",
+   "items": [
+    [
+     "Fixed",
+     "dvmhost now transmits its acknowledgment of an emergency alarm on a simplex conventional site. The released version builds it, logs it, and only hands it to the modem on a duplex repeater, so the radio retries and gives up."
+    ],
+    [
+     "Fixed",
+     "The KMF keeps each radio's outbound message number on disk (kmf-message-numbers.dat, beside the key file) and starts a radio it has never numbered at 4096 or higher. The released version starts at 3 after every restart, and a radio that has seen a higher number under that key drops the message as a replay: a direct rekey after an FNE restart went unanswered."
+    ],
+    [
+     "New",
+     "After the changeover response, or after the rekey when changeover is off, the KMF sends a Null Command: nothing more to come. Without it an APX sits on Please Wait, waiting on the KMF. Setting master.kmf.nullAfterUpdate, on by default, on the Key settings page."
+    ],
+    [
+     "New",
+     "Radio monitor from the REST API of both programs, command radio-monitor with txMult 1 to 3 (10 to 30 seconds). Neither had one."
+    ],
+    [
+     "Fixed",
+     "The radio monitor command was put on the air with its source and target run together (a missing shift in IOSP_RAD_MON::encode), and swapped again on the way from the FNE to dvmhost. The monitored radio now comes last, as the command wants."
+    ]
+   ]
+  },
+  {
+   "n": 8,
+   "date": "2027-01-02",
+   "in": [
+    "fne"
+   ],
    "matters": "Yes, if you want to start a rekey from the page instead of waiting for the radio to ask.",
    "items": [
-    ["New", "The KMF can start a rekey itself: a warm start to one radio, from the Radios page or the API. The released FNE only answers when a radio asks."],
-    ["New", "Unable to Decrypt from a radio is logged with the radio's ID, so the page can queue a rekey for it."]]},
-  {"n": 7, "date": "2027-01-02", "in": ["host"],
+    [
+     "New",
+     "The KMF can start a rekey itself: a warm start to one radio, from the Radios page or the API. The released FNE only answers when a radio asks."
+    ],
+    [
+     "New",
+     "Unable to Decrypt from a radio is logged with the radio's ID, so the page can queue a rekey for it."
+    ]
+   ]
+  },
+  {
+   "n": 7,
+   "date": "2027-01-02",
+   "in": [
+    "host"
+   ],
    "matters": "Yes, if you want radio check, call alert, inhibit or status from a conventional channel.",
    "items": [
-    ["Fixed", "dvmhost passes radio check, call alert, inhibit, uninhibit, status and messages on a conventional channel, both ways. The released version drops them unless the channel is trunking."]]},
-  {"n": 6, "date": "2027-01-01", "in": ["fne"],
+    [
+     "Fixed",
+     "dvmhost passes radio check, call alert, inhibit, uninhibit, status and messages on a conventional channel, both ways. The released version drops them unless the channel is trunking."
+    ]
+   ]
+  },
+  {
+   "n": 6,
+   "date": "2027-01-01",
+   "in": [
+    "fne"
+   ],
    "matters": "Yes, if radios get their keys but never act finished.",
    "items": [
-    ["Fixed", "The last message of a rekey, which tells the radio to switch to its new keys, now goes on the air. Before, the FNE logged it, then could not encrypt it, because it had already erased the temporary key."]]},
-  {"n": 5, "date": "2027-01-01", "in": ["fne", "host"],
+    [
+     "Fixed",
+     "The last message of a rekey, which tells the radio to switch to its new keys, now goes on the air. Before, the FNE logged it, then could not encrypt it, because it had already erased the temporary key."
+    ]
+   ]
+  },
+  {
+   "n": 5,
+   "date": "2027-01-01",
+   "in": [
+    "fne",
+    "host"
+   ],
    "matters": "Yes, if a rekey gets partway and then times out.",
    "items": [
-    ["Fixed", "When a radio loses part of a key message, dvmhost sends just the missing blocks again, up to 4 times. Before, it sent the whole message twice and gave up."],
-    ["Fixed", "When the radio's answer arrives damaged, dvmhost asks for the bad blocks in the standard P25 way and puts them back together."],
-    ["Better", "The KMF waits 30 seconds for a radio. It was 10, which is not enough when blocks are lost."],
-    ["Better", "The log names the blocks that were lost and sent again."]]},
-  {"n": 4, "date": "2027-01-01", "in": ["fne"],
+    [
+     "Fixed",
+     "When a radio loses part of a key message, dvmhost sends just the missing blocks again, up to 4 times. Before, it sent the whole message twice and gave up."
+    ],
+    [
+     "Fixed",
+     "When the radio's answer arrives damaged, dvmhost asks for the bad blocks in the standard P25 way and puts them back together."
+    ],
+    [
+     "Better",
+     "The KMF waits 30 seconds for a radio. It was 10, which is not enough when blocks are lost."
+    ],
+    [
+     "Better",
+     "The log names the blocks that were lost and sent again."
+    ]
+   ]
+  },
+  {
+   "n": 4,
+   "date": "2027-01-01",
+   "in": [
+    "fne"
+   ],
    "matters": "Yes, if a radio answers Failed to Decrypt.",
-   "items": [["Fixed", "Voice keys are locked with the radio's UKEK after a warm start, as an APX expects."]]},
-  {"n": 3, "date": "2026-12-31", "in": ["fne", "host"],
+   "items": [
+    [
+     "Fixed",
+     "Voice keys are locked with the radio's UKEK after a warm start, as an APX expects."
+    ]
+   ]
+  },
+  {
+   "n": 3,
+   "date": "2026-12-31",
+   "in": [
+    "fne",
+    "host"
+   ],
    "matters": "Yes, for any rekey on a simplex board.",
    "items": [
-    ["Fixed", "The FNE acknowledges a radio's data registration, which cures reg failed on APX radios."],
-    ["Fixed", "dvmhost sends data on a simplex board. The released version only logs that it did."],
-    ["Fixed", "The FNE no longer stops when a radio sends IP data."]]}
+    [
+     "Fixed",
+     "The FNE acknowledges a radio's data registration, which cures reg failed on APX radios."
+    ],
+    [
+     "Fixed",
+     "dvmhost sends data on a simplex board. The released version only logs that it did."
+    ],
+    [
+     "Fixed",
+     "The FNE no longer stops when a radio sends IP data."
+    ]
+   ]
+  }
  ],
  "manager": [
-  {"n": 7, "date": "2027-01-02", "programs": 8,
+  {
+   "n": 8,
+   "date": "2027-01-02",
+   "programs": 10,
    "items": [
-    ["New", "Dispatch is a console now: one channel is selected and plays on the select speaker, the rest on the unselect speaker, and each can be a different output on the computer. Simul-select ticks more channels into the transmit set. Alert, warble and pulse tones, and two-tone pages you set up once, go out with the microphone muted and are heard at the desk. Instant replay of the last call, a history with the talker's name, an emergency banner with a beep when a radio sends one, cross-mute of other consoles, and patches made from the console."],
-    ["Better", "Console channels are picked from the FNE's talkgroups and their keys from the key list. Nothing is typed in by hand, and the dispatcher sees names, not numbers."],
-    ["Better", "On a phone the menu is a button at the top that opens a list, instead of a strip to scroll sideways."],
-    ["Better", "Bridges and patches the console makes show up under Bridges and patches like any other."]]},
-  {"n": 6, "date": "2027-01-02", "programs": 8,
+    [
+     "New",
+     "Emergencies on the console: the alarm a radio sends with its orange button lights its channel and rings, stays until a dispatcher acknowledges it (who and when go into the history), and is cleared from the console or by the radio clearing its own emergency. Monitor opens the radio's microphone for 10, 20 or 30 seconds. An emergency call, voice with the emergency bit, shows the same way."
+    ],
+    [
+     "New",
+     "Radio monitor on the Radios page, next to radio check and call alert."
+    ],
+    [
+     "Better",
+     "The rekey ladder ends with \"Told the radio the update is over\", and Key settings has the switch for it."
+    ],
+    [
+     "Better",
+     "Sites that log through the FNE are read too, so an emergency at another site shows on this console."
+    ],
+    [
+     "Fixed",
+     "Patches are applied in number order when the programs are built. The shell would have put fix 10 before fix 2."
+    ]
+   ]
+  },
+  {
+   "n": 7,
+   "date": "2027-01-02",
+   "programs": 8,
    "items": [
-    ["New", "Dispatch: talk and listen on talkgroups from the page, with a push-to-talk button per channel and the name of whoever is talking. Each channel is its own DVM-Bridge, made for you."],
-    ["New", "As many bridges and patches as you like. DVM Manager starts each one, restarts one that dies, and keeps its log. The single bridge and patch of older versions carry over."],
-    ["New", "Radio commands from the Radios page: radio check, call alert, inhibit, uninhibit and rekey now, to one radio or to many, with the answers shown under the list. Needs DVM programs build 7 on the site and 8 on the FNE."],
-    ["New", "Rekey when heard: queue a rekey, and it goes out the next time the radio sends data or finishes a call, which is when a Motorola radio will take it. A radio that answers Unable to Decrypt is queued by itself."],
-    ["New", "Groups for radios, talkgroups and voice keys, nested as deep as you like. Filter any list by a group, pick a group when a talkgroup needs a list of radios."],
-    ["New", "Tick radios, keys or talkgroups and act on them together: enable, disable, allow rekey, voice keys, groups, commands, delete."],
-    ["Better", "Talkgroups open in a guided dialog: who may talk, picked from the radio list; where it goes, picked from the sites; a different number at a site; encryption explained in plain words, including Encrypted only, where the FNE drops clear calls before other sites hear them."],
-    ["Better", "Every setting is grouped by what it is for, with a plain title. A setting another page manages points to that page. Trunking-only settings and commands carry a red Trunking tag on a conventional system."],
-    ["Better", "Controls are grouped by purpose, and radio ID boxes offer the names from the Radios page."],
-    ["Better", "Every bridge and patch has its own page under Every setting and its own file under System."],
-    ["Better", "The program download shows its progress and retries once, instead of sitting silent on Downloading."]]},
-  {"n": 5, "date": "2027-01-01", "programs": 6,
-   "items": [["Better", "Radio IDs show in decimal only, labeled DEC. Key IDs, CKRs, NACs, talkgroups and the KMF ID still show both."]]},
-  {"n": 4, "date": "2027-01-01", "programs": 6,
+    [
+     "New",
+     "Dispatch is a console now: one channel is selected and plays on the select speaker, the rest on the unselect speaker, and each can be a different output on the computer. Simul-select ticks more channels into the transmit set. Alert, warble and pulse tones, and two-tone pages you set up once, go out with the microphone muted and are heard at the desk. Instant replay of the last call, a history with the talker's name, an emergency banner with a beep when a radio sends one, cross-mute of other consoles, and patches made from the console."
+    ],
+    [
+     "Better",
+     "Console channels are picked from the FNE's talkgroups and their keys from the key list. Nothing is typed in by hand, and the dispatcher sees names, not numbers."
+    ],
+    [
+     "Better",
+     "On a phone the menu is a button at the top that opens a list, instead of a strip to scroll sideways."
+    ],
+    [
+     "Better",
+     "Bridges and patches the console makes show up under Bridges and patches like any other."
+    ]
+   ]
+  },
+  {
+   "n": 6,
+   "date": "2027-01-02",
+   "programs": 8,
    "items": [
-    ["New", "A new look, in light and dark, with a menu grouped by application."],
-    ["New", "Applications: add or remove DVM-FNE, DVM-Host, DVM-EKC, DVM-Bridge and DVM-Patch one at a time. Key management is now optional."],
-    ["New", "DVM Center: any machine can be promoted to manage the others. It replaces what was called the suite. Machines that already joined stay joined."],
-    ["New", "Remote access at your own web address, with passkeys."],
-    ["Better", "When a radio says it has no UKEK, the Rekeying page says so, and how to fix it."],
-    ["Better", "Every DEC and HEX number sits in its own labeled pill."],
-    ["Better", "Saving a key while the FNE is still starting waits for it, instead of showing an error."]]},
-  {"n": 3, "date": "2027-01-01", "programs": 6,
+    [
+     "New",
+     "Dispatch: talk and listen on talkgroups from the page, with a push-to-talk button per channel and the name of whoever is talking. Each channel is its own DVM-Bridge, made for you."
+    ],
+    [
+     "New",
+     "As many bridges and patches as you like. DVM Manager starts each one, restarts one that dies, and keeps its log. The single bridge and patch of older versions carry over."
+    ],
+    [
+     "New",
+     "Radio commands from the Radios page: radio check, call alert, inhibit, uninhibit and rekey now, to one radio or to many, with the answers shown under the list. Needs DVM programs build 7 on the site and 8 on the FNE."
+    ],
+    [
+     "New",
+     "Rekey when heard: queue a rekey, and it goes out the next time the radio sends data or finishes a call, which is when a Motorola radio will take it. A radio that answers Unable to Decrypt is queued by itself."
+    ],
+    [
+     "New",
+     "Groups for radios, talkgroups and voice keys, nested as deep as you like. Filter any list by a group, pick a group when a talkgroup needs a list of radios."
+    ],
+    [
+     "New",
+     "Tick radios, keys or talkgroups and act on them together: enable, disable, allow rekey, voice keys, groups, commands, delete."
+    ],
+    [
+     "Better",
+     "Talkgroups open in a guided dialog: who may talk, picked from the radio list; where it goes, picked from the sites; a different number at a site; encryption explained in plain words, including Encrypted only, where the FNE drops clear calls before other sites hear them."
+    ],
+    [
+     "Better",
+     "Every setting is grouped by what it is for, with a plain title. A setting another page manages points to that page. Trunking-only settings and commands carry a red Trunking tag on a conventional system."
+    ],
+    [
+     "Better",
+     "Controls are grouped by purpose, and radio ID boxes offer the names from the Radios page."
+    ],
+    [
+     "Better",
+     "Every bridge and patch has its own page under Every setting and its own file under System."
+    ],
+    [
+     "Better",
+     "The program download shows its progress and retries once, instead of sitting silent on Downloading."
+    ]
+   ]
+  },
+  {
+   "n": 5,
+   "date": "2027-01-01",
+   "programs": 6,
    "items": [
-    ["Fixed", "Check now works again. It stopped with a syntax error, and hid the Update button."]]},
-  {"n": 2, "date": "2027-01-01", "programs": 5,
+    [
+     "Better",
+     "Radio IDs show in decimal only, labeled DEC. Key IDs, CKRs, NACs, talkgroups and the KMF ID still show both."
+    ]
+   ]
+  },
+  {
+   "n": 4,
+   "date": "2027-01-01",
+   "programs": 6,
    "items": [
-    ["New", "DVM programs come ready-made from GitHub, so the Pi no longer has to build them. Each download is checked before it is used."],
-    ["New", "This page says what needs updating, what changed, and whether it matters to you."],
-    ["New", "Progress shows at the top of every page, and each update keeps its log under View log."],
-    ["New", "A lost password can be reset with sudo dvm-manager reset-password."],
-    ["Fixed", "A key shown on screen has no spaces in it, even when you select it by hand."],
-    ["Better", "The Rekeying page says when blocks were lost and sent again, instead of calling it no answer."]]},
-  {"n": 1, "date": "2027-01-01", "programs": 4,
+    [
+     "New",
+     "A new look, in light and dark, with a menu grouped by application."
+    ],
+    [
+     "New",
+     "Applications: add or remove DVM-FNE, DVM-Host, DVM-EKC, DVM-Bridge and DVM-Patch one at a time. Key management is now optional."
+    ],
+    [
+     "New",
+     "DVM Center: any machine can be promoted to manage the others. It replaces what was called the suite. Machines that already joined stay joined."
+    ],
+    [
+     "New",
+     "Remote access at your own web address, with passkeys."
+    ],
+    [
+     "Better",
+     "When a radio says it has no UKEK, the Rekeying page says so, and how to fix it."
+    ],
+    [
+     "Better",
+     "Every DEC and HEX number sits in its own labeled pill."
+    ],
+    [
+     "Better",
+     "Saving a key while the FNE is still starting waits for it, instead of showing an error."
+    ]
+   ]
+  },
+  {
+   "n": 3,
+   "date": "2027-01-01",
+   "programs": 6,
    "items": [
-    ["Better", "Every ID shows in decimal and hex, and every ID box takes either."],
-    ["Fixed", "Some key files could not be read by the FNE, which left the KMF with no keys."]]}
+    [
+     "Fixed",
+     "Check now works again. It stopped with a syntax error, and hid the Update button."
+    ]
+   ]
+  },
+  {
+   "n": 2,
+   "date": "2027-01-01",
+   "programs": 5,
+   "items": [
+    [
+     "New",
+     "DVM programs come ready-made from GitHub, so the Pi no longer has to build them. Each download is checked before it is used."
+    ],
+    [
+     "New",
+     "This page says what needs updating, what changed, and whether it matters to you."
+    ],
+    [
+     "New",
+     "Progress shows at the top of every page, and each update keeps its log under View log."
+    ],
+    [
+     "New",
+     "A lost password can be reset with sudo dvm-manager reset-password."
+    ],
+    [
+     "Fixed",
+     "A key shown on screen has no spaces in it, even when you select it by hand."
+    ],
+    [
+     "Better",
+     "The Rekeying page says when blocks were lost and sent again, instead of calling it no answer."
+    ]
+   ]
+  },
+  {
+   "n": 1,
+   "date": "2027-01-01",
+   "programs": 4,
+   "items": [
+    [
+     "Better",
+     "Every ID shows in decimal and hex, and every ID box takes either."
+    ],
+    [
+     "Fixed",
+     "Some key files could not be read by the FNE, which left the KMF with no keys."
+    ]
+   ]
+  }
  ]
 }

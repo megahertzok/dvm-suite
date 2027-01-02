@@ -1,0 +1,298 @@
+diff --git a/src/fne/network/P25OTARService.cpp b/src/fne/network/P25OTARService.cpp
+index f41f316..f4587d8 100644
+--- a/src/fne/network/P25OTARService.cpp
++++ b/src/fne/network/P25OTARService.cpp
+@@ -28,6 +28,8 @@ using namespace p25::crypto;
+ using namespace p25::kmm;
+ 
+ #include <cassert>
++#include <ctime>
++#include <cstdio>
+ #include <chrono>
+ #include <algorithm>
+ #include <iomanip>
+@@ -228,6 +230,8 @@ P25OTARService::P25OTARService(TrafficNetwork* network, P25PacketData* packetDat
+     m_network(network),
+     m_packetData(packetData),
+     m_rsiMessageNumber(),
++    m_messageNumberFile(),
++    m_messageNumbersLoaded(false),
+     m_rsiInboundMessageNumber(),
+     m_rsiInboundFingerprint(),
+     m_dliRegistered(),
+@@ -644,14 +648,25 @@ uint16_t P25OTARService::reserveOutboundMessageNumbers(uint32_t rsi, uint16_t co
+     uint16_t first = 3U;
+     {
+         std::lock_guard<std::mutex> lock(m_outboundMessageNumberMutex);
++        if (!m_messageNumbersLoaded)
++            loadMessageNumbers();
++
+         auto it = m_rsiMessageNumber.find(rsi);
+         if (it != m_rsiMessageNumber.end())
+             first = it->second;
++        else {
++            // a radio remembers the last number it saw under each key and drops anything
++            // lower as a replay. Numbers from earlier runs are kept on disk; a radio this
++            // run has never numbered starts from the clock, well above anything a run
++            // that kept no record could have used, and well inside the 16-bit window
++            first = (uint16_t)(4096U + (uint16_t)((::time(nullptr) / 60U) & 0x3FFFU));
++        }
+ 
+         // reserve before constructing or dispatching the KMM -- a failed attempt
+         // may skip numbers, which is valid; reusing a concurrently allocated MN
+         // is not
+         m_rsiMessageNumber[rsi] = (uint16_t)(first + count);
++        saveMessageNumbers();
+     }
+ 
+     if (m_debug) {
+@@ -663,6 +678,149 @@ uint16_t P25OTARService::reserveOutboundMessageNumbers(uint32_t rsi, uint16_t co
+     return first;
+ }
+ 
++/* Reads the outbound message numbers kept from earlier runs. */
++
++void P25OTARService::loadMessageNumbers()
++{
++    m_messageNumbersLoaded = true;
++    if (m_messageNumberFile.empty()) {
++        std::string ekc = m_network->m_cryptoLookup != nullptr ? m_network->m_cryptoLookup->filename() : "";
++        size_t slash = ekc.find_last_of('/');
++        m_messageNumberFile = (slash == std::string::npos ? std::string(".") : ekc.substr(0U, slash)) + "/kmf-message-numbers.dat";
++    }
++
++    FILE* f = ::fopen(m_messageNumberFile.c_str(), "r");
++    if (f == nullptr)
++        return;
++
++    unsigned int rsi = 0U, mn = 0U;
++    while (::fscanf(f, "%u %u", &rsi, &mn) == 2) {
++        if (rsi != 0U)
++            m_rsiMessageNumber[rsi] = (uint16_t)mn;
++    }
++    ::fclose(f);
++
++    if (m_verbose) {
++        LogInfoEx(LOG_P25, P25_KMM_STR ", loaded outbound message numbers for %u radios from %s", (unsigned int)m_rsiMessageNumber.size(), m_messageNumberFile.c_str());
++    }
++}
++
++/* Writes the outbound message numbers for the next run. */
++
++void P25OTARService::saveMessageNumbers()
++{
++    if (m_messageNumberFile.empty())
++        return;
++
++    std::string tmp = m_messageNumberFile + ".tmp";
++    FILE* f = ::fopen(tmp.c_str(), "w");
++    if (f == nullptr) {
++        LogError(LOG_P25, P25_KMM_STR ", cannot keep outbound message numbers, %s is not writable", m_messageNumberFile.c_str());
++        return;
++    }
++
++    for (const auto& entry : m_rsiMessageNumber)
++        ::fprintf(f, "%u %u\n", entry.first, (unsigned int)entry.second);
++    ::fclose(f);
++    ::rename(tmp.c_str(), m_messageNumberFile.c_str());
++}
++
++/* A KMM with no body, telling the radio there is nothing more to come. */
++
++namespace {
++    class KMMNullCommand : public KMMFrame {
++    public:
++        KMMNullCommand() : KMMFrame()
++        {
++            m_messageId = KMM_MessageType::NULL_CMD;
++            m_respKind = KMM_ResponseKind::NONE;
++        }
++
++        uint32_t length() const override { return KMMFrame::length(); }
++
++        bool decode(const uint8_t* data) override
++        {
++            assert(data != nullptr);
++            KMMFrame::decodeHeader(data);
++            return true;
++        }
++
++        void encode(uint8_t* data) override
++        {
++            assert(data != nullptr);
++            m_messageLength = length();
++            KMMFrame::encodeHeader(data);
++        }
++    };
++}
++
++/* Helper used to return a Null Command KMM, which tells the radio the update is over. */
++
++UInt8Array P25OTARService::write_KMM_Null_Command(uint32_t llId, uint32_t kmmRSI, uint32_t* payloadSize)
++{
++    if (payloadSize != nullptr)
++        *payloadSize = 0U;
++
++    lookups::RadioId ridEntry = m_network->m_ridLookup->find(kmmRSI);
++    if (ridEntry.radioDefault() || !ridEntry.radioEnabled() || !ridEntry.canRekey()) {
++        LogWarning(LOG_P25, P25_KMM_STR ", cannot build Null Command; RID %u has no eligible key policy", kmmRSI);
++        return nullptr;
++    }
++
++    // authenticate it with a TEK the radio holds, the way the changeover is
++    const std::vector<uint16_t> allowedKIds = ridEntry.allowedKIds();
++    EKCKeyItem macTekItem;
++    for (const EKCKeyItem& candidate : m_network->m_cryptoLookup->keys()) {
++        if (candidate.algId() == ALGO_AES_256 &&
++            (allowedKIds.empty() || std::find(allowedKIds.begin(), allowedKIds.end(),
++                (uint16_t)candidate.kId()) != allowedKIds.end())) {
++            macTekItem = candidate;
++            break;
++        }
++    }
++
++    if (macTekItem.isInvalid()) {
++        for (uint16_t allowedKId : allowedKIds) {
++            macTekItem = resolveTEK(allowedKId, ALGO_AES_256, kmmRSI);
++            if (!macTekItem.isInvalid())
++                break;
++        }
++    }
++
++    if (macTekItem.isInvalid()) {
++        LogError(LOG_P25, P25_KMM_STR ", cannot build Null Command; no authorized AES TEK for RSI = %u", kmmRSI);
++        return nullptr;
++    }
++
++    const uint16_t mn = reserveOutboundMessageNumbers(llId);
++
++    KMMNullCommand outKmm;
++    outKmm.setSrcLLId(m_network->m_kmfRsi);
++    outKmm.setDstLLId(kmmRSI);
++    outKmm.setHasMessageNumber(true);
++    outKmm.setMessageNumber(mn);
++    outKmm.setMACType(KMM_MAC::ENH_MAC);
++    outKmm.setMACAlgId(macTekItem.algId());
++    outKmm.setMACKId((uint16_t)macTekItem.kId());
++    outKmm.setMACFormat(KMM_MAC_FORMAT_CBC);
++
++    const uint32_t frameLength = outKmm.fullLength();
++    UInt8Array encoded = std::make_unique<uint8_t[]>(frameLength);
++    ::memset(encoded.get(), 0x00U, frameLength);
++    outKmm.encode(encoded.get());
++
++    uint8_t macTek[P25DEF::MAX_ENC_KEY_LENGTH_BYTES] = { 0U };
++    macTekItem.getKey(macTek);
++    outKmm.generateMAC(macTek, encoded.get());
++
++    if (payloadSize != nullptr)
++        *payloadSize = frameLength;
++
++    LogInfoEx(LOG_P25, P25_KMM_STR ", NULL_CMD (Null Command), update complete, llId = %u, RSI = %u, MN = %u", llId, kmmRSI, mn);
++
++    return encoded;
++}
++
+ /* Process a data frames from the network. */
+ 
+ void P25OTARService::taskNetworkRx(OTARPacketRequest* req)
+@@ -1050,6 +1208,10 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+             KMMChangeover* kmm = static_cast<KMMChangeover*>(frame.get());
+             LogInfoEx(LOG_P25, P25_KMM_STR ", %s, llId = %u, supersededKeysetId = $%02X, activeKeysetId = $%02X", kmm->toString().c_str(),
+                 llId, kmm->getSupersededKeysetId(), kmm->getActiveKeysetId());
++
++            // the radio has taken everything; tell it there is nothing more to come
++            if (m_network->m_kmfNullAfterUpdate)
++                return write_KMM_Null_Command(llId, kmm->getSrcLLId(), payloadSize);
+         }
+         break;
+ 
+@@ -1328,6 +1490,12 @@ UInt8Array P25OTARService::processKMM(const uint8_t* data, uint32_t len, uint32_
+                 static constexpr uint8_t ACTIVE_KEYSET_ID = 1U;
+                 return write_KMM_Changeover_Command(llId, kmm->getSrcLLId(), SUPERSEDED_KEYSET_ID, ACTIVE_KEYSET_ID, payloadSize);
+             }
++
++            // with no changeover to send, the update ends here
++            if (rekeyComplete && m_network->m_kmfNullAfterUpdate) {
++                m_network->subscriberOperations().complete(SubscriberOperationStore::Protocol::P25, SubscriberOperationStore::Kind::KMM_REKEY, llId, 0U);
++                return write_KMM_Null_Command(llId, kmm->getSrcLLId(), payloadSize);
++            }
+         }
+         break;
+ 
+diff --git a/src/fne/network/P25OTARService.h b/src/fne/network/P25OTARService.h
+index bfad93e..18e2d14 100644
+--- a/src/fne/network/P25OTARService.h
++++ b/src/fne/network/P25OTARService.h
+@@ -209,6 +209,8 @@ namespace network
+         network::callhandler::packetdata::P25PacketData* m_packetData;
+ 
+         concurrent::unordered_map<uint32_t, uint16_t> m_rsiMessageNumber;
++        std::string m_messageNumberFile;
++        bool m_messageNumbersLoaded;
+         concurrent::unordered_map<uint32_t, uint16_t> m_rsiInboundMessageNumber;
+         concurrent::unordered_map<uint32_t, uint64_t> m_rsiInboundFingerprint;
+         concurrent::unordered_map<uint32_t, bool> m_dliRegistered;
+@@ -235,6 +237,22 @@ namespace network
+          * 
+          */
+         uint16_t reserveOutboundMessageNumbers(uint32_t rsi, uint16_t count = 1U);
++        /**
++         * @brief Reads the outbound message numbers kept from earlier runs, so a radio never sees one go backwards.
++         */
++        void loadMessageNumbers();
++        /**
++         * @brief Writes the outbound message numbers for the next run.
++         */
++        void saveMessageNumbers();
++        /**
++         * @brief Helper used to return a Null Command KMM, which tells the radio the update is over.
++         * @param llId Logical Link ID.
++         * @param kmmRSI KMM RSI.
++         * @param[out] payloadSize Size of the payload.
++         * @returns UInt8Array Null Command KMM, or nullptr.
++         */
++        UInt8Array write_KMM_Null_Command(uint32_t llId, uint32_t kmmRSI, uint32_t* payloadSize);
+ 
+         /**
+          * @brief Entry point to process a given network packet.
+diff --git a/src/fne/network/TrafficNetwork.cpp b/src/fne/network/TrafficNetwork.cpp
+index 726a146..d819b48 100644
+--- a/src/fne/network/TrafficNetwork.cpp
++++ b/src/fne/network/TrafficNetwork.cpp
+@@ -95,6 +95,7 @@ TrafficNetwork::TrafficNetwork(HostFNE* host, const std::string& address, uint16
+     m_kmfPresharedKey(nullptr),
+     m_kmfWarmStart(true),
+     m_kmfChangeoverAfterRekey(true),
++    m_kmfNullAfterUpdate(true),
+     m_kmfDebug(kmfDebug),
+     m_ridLookup(nullptr),
+     m_ridAliasLookup(nullptr),
+@@ -379,6 +380,7 @@ void TrafficNetwork::setOptions(yaml::Node& conf, bool printOptions)
+     m_kmfForgeSrcLLId = kmfConf["forgeSrcLLId"].as<bool>(false);
+     m_kmfWarmStart = kmfConf["warmStart"].as<bool>(true);
+     m_kmfChangeoverAfterRekey = kmfConf["changeoverAfterRekey"].as<bool>(true);
++    m_kmfNullAfterUpdate = kmfConf["nullAfterUpdate"].as<bool>(true);
+ 
+     // scope is intentional
+     {
+@@ -606,6 +608,7 @@ void TrafficNetwork::setOptions(yaml::Node& conf, bool printOptions)
+         }
+         LogInfo("    OTAR KMF Warm Start Requests Allowed: %s", m_kmfWarmStart ? "yes" : "no");
+         LogInfo("    OTAR KMF Changeover After Rekey: %s", m_kmfChangeoverAfterRekey ? "yes" : "no");
++        LogInfo("    OTAR KMF Null Command After Update: %s", m_kmfNullAfterUpdate ? "yes" : "no");
+         LogInfo("    OTAR KMF Peer Request Encrypted: %s", m_kmfEncKeyRequest ? "yes" : "no");
+         if (!m_encryptedTrafficConn && !m_kmfEncKeyRequest) {
+             LogWarning(LOG_MASTER, "Peers can make key requests, but the encrypted traffic connection is not enabled and KMF requests are not encrypted! Key requests will be sent in the clear.");
+diff --git a/src/fne/network/TrafficNetwork.h b/src/fne/network/TrafficNetwork.h
+index 3ccbfc8..e9f64ed 100644
+--- a/src/fne/network/TrafficNetwork.h
++++ b/src/fne/network/TrafficNetwork.h
+@@ -447,6 +447,7 @@ namespace network
+         uint8_t* m_kmfPresharedKey;
+         bool m_kmfWarmStart;
+         bool m_kmfChangeoverAfterRekey;
++        bool m_kmfNullAfterUpdate;
+         bool m_kmfDebug;
+ 
+         lookups::RadioIdLookup* m_ridLookup;

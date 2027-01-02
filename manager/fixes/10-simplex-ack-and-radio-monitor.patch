@@ -1,0 +1,126 @@
+diff --git a/src/common/p25/lc/tsbk/IOSP_RAD_MON.cpp b/src/common/p25/lc/tsbk/IOSP_RAD_MON.cpp
+index 75fa107..e0e02f7 100644
+--- a/src/common/p25/lc/tsbk/IOSP_RAD_MON.cpp
++++ b/src/common/p25/lc/tsbk/IOSP_RAD_MON.cpp
+@@ -62,7 +62,7 @@ void IOSP_RAD_MON::encode(uint8_t* data, bool rawTSBK, bool noTrellis)
+ 
+     tsbkValue = (tsbkValue << 48) + (m_txMult & 0x3U);                              // TX Multiplier
+     tsbkValue = (tsbkValue << 24) + (m_srcId & 0xFFFFFFU);                          // Source Radio Address
+-    tsbkValue = tsbkValue + (m_dstId & 0xFFFFFFU);                                  // Target Radio Address
++    tsbkValue = (tsbkValue << 24) + (m_dstId & 0xFFFFFFU);                          // Target Radio Address
+ 
+     std::unique_ptr<uint8_t[]> tsbk = TSBK::fromValue(tsbkValue);
+     TSBK::encode(data, tsbk.get(), rawTSBK, noTrellis);
+diff --git a/src/fne/restapi/RESTAPI.cpp b/src/fne/restapi/RESTAPI.cpp
+index 125dbc8..198933e 100644
+--- a/src/fne/restapi/RESTAPI.cpp
++++ b/src/fne/restapi/RESTAPI.cpp
+@@ -3093,6 +3093,28 @@ void RESTAPI::restAPI_PutP25RID(const HTTPPayload& request, HTTPPayload& reply,
+         response["state"].set<std::string>("pending");
+         reply.payload(response);
+     }
++    else if (::strtolower(command) == RID_CMD_RADIO_MONITOR) {
++        // determine the peer ID to use for this operation, either the provided peer ID or the one registered for the destination ID
++        const uint32_t operationPeerId = peerId != 0U ? peerId : m_network->findPeerUnitReg(dstId);
++        uint8_t txMult = 1U;
++        if (req["txMult"].is<uint8_t>())
++            txMult = req["txMult"].get<uint8_t>() & 0x03U;
++
++        const uint64_t operationId = m_network->subscriberOperations().start(SubscriberOperationStore::Protocol::P25,
++            SubscriberOperationStore::Kind::RADIO_MONITOR, dstId, operationPeerId);
++        if (operationId == 0U) {
++            errorPayload(reply, "an equivalent radio monitor is already pending");
++            return;
++        }
++
++        // the radio keys up on its own for a while; the console hears it as an ordinary call
++        m_network->m_tagP25->write_TSDU_Radio_Mon(operationPeerId, WUID_FNE, dstId, txMult);
++        json::object response = json::object();
++        setResponseDefaultStatus(response);
++        response["operationId"].set<uint64_t>(operationId);
++        response["state"].set<std::string>("pending");
++        reply.payload(response);
++    }
+     else if (::strtolower(command) == RID_CMD_DYN_REGRP) {
+         // validate source ID is a integer within the JSON blob
+         if (!req["tgId"].is<uint32_t>()) {
+diff --git a/src/host/p25/packet/ControlSignaling.cpp b/src/host/p25/packet/ControlSignaling.cpp
+index 25db5a2..dc37aa7 100644
+--- a/src/host/p25/packet/ControlSignaling.cpp
++++ b/src/host/p25/packet/ControlSignaling.cpp
+@@ -1335,16 +1335,29 @@ bool ControlSignaling::processNetwork(uint8_t* data, uint32_t len, lc::LC& contr
+                     break;
+                     case TSBKO::IOSP_RAD_MON:
+                     {
+-                        // validate the source RID
+-                        VALID_SRCID(tsbk->toString(true), TSBKO::IOSP_RAD_MON, srcId);
++                        IOSP_RAD_MON* iosp = static_cast<IOSP_RAD_MON*>(tsbk.get());
++                        if (!inbound) {
++                            // the FNE's command puts the source first and the monitored radio last, the reverse
++                            // of the request the decoder reads; put them back before this goes on the air
++                            iosp->setSrcId(dstId);
++                            iosp->setDstId(srcId);
++                            srcId = iosp->getSrcId();
++                            dstId = iosp->getDstId();
++                        }
+ 
+                         // validate the target RID
+                         VALID_DSTID(tsbk->toString(true), TSBKO::IOSP_RAD_MON, srcId, dstId);
+ 
+-                        IOSP_RAD_MON* iosp = static_cast<IOSP_RAD_MON*>(tsbk.get());
+                         VERBOSE_LOG_TSBK_NET(tsbk->toString(true), srcId, dstId);
+ 
+-                        ::ActivityLog("P25" , true , "radio monitor request from %u to %u" , srcId , dstId);
++                        if (inbound) {
++                            // validate the source RID
++                            VALID_SRCID(tsbk->toString(true), TSBKO::IOSP_RAD_MON, srcId);
++                            ::ActivityLog("P25" , true , "radio monitor request from %u to %u" , srcId , dstId);
++                        }
++                        else {
++                            ::ActivityLog("P25" , true , "radio monitor command from %u to %u" , srcId , dstId);
++                        }
+                     }
+                     break;
+                     case TSBKO::IOSP_CALL_ALRT:
+@@ -2088,7 +2101,10 @@ void ControlSignaling::writeRF_TSDU_SBF(lc::TSBK* tsbk, bool noNetwork, bool for
+         }
+     }
+ 
+-    if (m_p25->m_duplex) {
++    // a simplex conventional site answers a radio the same way a repeater does: the
++    // emergency alarm acknowledgment here is all a radio waits for, and it is sent
++    // once the radio has unkeyed. Trunking signaling still needs a duplex site.
++    if (m_p25->m_duplex || !m_p25->m_enableControl) {
+         data[0U] = modem::TAG_DATA;
+         data[1U] = 0x00U;
+ 
+diff --git a/src/host/restapi/RESTAPI.cpp b/src/host/restapi/RESTAPI.cpp
+index 2f646c8..30d1e25 100644
+--- a/src/host/restapi/RESTAPI.cpp
++++ b/src/host/restapi/RESTAPI.cpp
+@@ -1376,6 +1376,13 @@ void RESTAPI::restAPI_PutP25RID(const HTTPPayload& request, HTTPPayload& reply,
+     else if (::strtolower(command) == RID_CMD_UNINHIBIT) {
+         m_p25->control()->writeRF_TSDU_Ext_Func(ExtendedFunctions::UNINHIBIT, WUID_FNE, dstId);
+     }
++    else if (::strtolower(command) == RID_CMD_RADIO_MONITOR) {
++        // the transmit multiplier is how long the radio keys up for, 0 to 3; 1 unless told otherwise
++        uint8_t txMult = 1U;
++        if (req["txMult"].is<uint8_t>())
++            txMult = req["txMult"].get<uint8_t>() & 0x03U;
++        m_p25->control()->writeRF_TSDU_Radio_Mon(WUID_FNE, dstId, txMult);
++    }
+     else if (::strtolower(command) == RID_CMD_DYN_REGRP) {
+         // validate source ID is a integer within the JSON blob
+         if (!req["tgId"].is<uint32_t>()) {
+diff --git a/src/host/restapi/RESTDefines.h b/src/host/restapi/RESTDefines.h
+index 21ddcde..a32f8c9 100644
+--- a/src/host/restapi/RESTDefines.h
++++ b/src/host/restapi/RESTDefines.h
+@@ -51,6 +51,7 @@
+ #define RID_CMD_MESSAGE_UPDATE          "message-update"
+ #define RID_CMD_INHIBIT                 "inhibit"
+ #define RID_CMD_UNINHIBIT               "uninhibit"
++#define RID_CMD_RADIO_MONITOR           "radio-monitor"
+ #define RID_CMD_DYN_REGRP               "dyn-regrp"
+ #define RID_CMD_DYN_REGRP_CANCEL        "dyn-regrp-cancel"
+ #define RID_CMD_DYN_REGRP_LOCK          "dyn-regrp-lock"

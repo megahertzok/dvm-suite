@@ -10,6 +10,7 @@
 //   air ehello RID NAC SEQ KEY KID   a rekey request from a radio that has a voice key
 //   air tsdu HEX              says what a transmitted signaling frame (TSDU) is
 //   air tsack RID NAC FUNC    a radio answering a command: FUNC 128 = check ack, 255 = inhibit ack, 254 = uninhibit ack
+//   air emerg RID NAC TG      a radio's emergency alarm
 //   air blocks HEX           lists a packet's header and the blocks that can be read
 //   air spoil HEX LIST       wrecks blocks, as a weak signal does
 //   air part HEX LIST        keeps only these blocks, as a radio sends them again
@@ -81,10 +82,21 @@ int main(int c, char** v) {
     std::unique_ptr<lc::TSBK> t = lc::tsbk::TSBKFactory::createTSBK(in); if (!t) { printf("not a tsdu\n"); return 1; }
     printf("lco=%02x mfid=%02x src=%u dst=%u", t->getLCO(), t->getMFId(), t->getSrcId(), t->getDstId());
     if (t->getLCO() == TSBKO::IOSP_EXT_FNCT) printf(" func=%u", ((lc::tsbk::IOSP_EXT_FNCT*)t.get())->getExtendedFunction());
+    // the acknowledgment's last field is the radio it is for, which DVM keeps as the source
+    if (t->getLCO() == TSBKO::IOSP_ACK_RSP) printf(" svc=%02x aiv=%u to=%u", ((lc::tsbk::IOSP_ACK_RSP*)t.get())->getService(), t->getAIV(), t->getSrcId());
+    // the command puts the monitored radio last; DVM's reader is written for the request, which puts it first
+    if (t->getLCO() == TSBKO::IOSP_RAD_MON) printf(" txmult=%u monitor=%u", ((lc::tsbk::IOSP_RAD_MON*)t.get())->getTxMult(), t->getSrcId());
     printf("\n"); return 0;
   }
   if (c == 5 && !strcmp(v[1], "tsack")) {
     lc::tsbk::IOSP_EXT_FNCT t; t.setExtendedFunction(atoi(v[4])); t.setSrcId(WUID_FNE); t.setDstId(atoi(v[2])); t.setLastBlock(true);
+    uint8_t f[P25_TSDU_FRAME_LENGTH_BYTES] = {0}; Sync::addP25Sync(f); NID nid(atoi(v[3])); nid.encode(f, DUID::TSDU); t.encode(f);
+    P25Utils::addStatusBits(f, P25_TSDU_FRAME_LENGTH_BITS, false, false); P25Utils::setStatusBitsStartIdle(f);
+    for (uint32_t i = 0; i < P25_TSDU_FRAME_LENGTH_BYTES; i++) printf("%02x", f[i]);
+    printf("\n"); return 0;
+  }
+  if (c == 5 && !strcmp(v[1], "emerg")) {
+    lc::tsbk::ISP_EMERG_ALRM_REQ t; t.setSrcId(atoi(v[2])); t.setDstId(atoi(v[4])); t.setLastBlock(true);
     uint8_t f[P25_TSDU_FRAME_LENGTH_BYTES] = {0}; Sync::addP25Sync(f); NID nid(atoi(v[3])); nid.encode(f, DUID::TSDU); t.encode(f);
     P25Utils::addStatusBits(f, P25_TSDU_FRAME_LENGTH_BITS, false, false); P25Utils::setStatusBitsStartIdle(f);
     for (uint32_t i = 0; i < P25_TSDU_FRAME_LENGTH_BYTES; i++) printf("%02x", f[i]);
@@ -181,8 +193,14 @@ int main(int c, char** v) {
     uint8_t u[2048] = {0}; a.getUserData(u); uint8_t* k = u; uint8_t sap = a.dataHeader.getSAP();
     if (sap == PDUSAP::ENC_USER_DATA) { uint8_t mi[9]; a.dataHeader.getMI(mi); crypt(key, mi, k, a.dataHeader.getPacketLength() - 13, false); }
     else if (sap != PDUSAP::UNENC_KMM) return 0;
-    std::unique_ptr<kmm::KMMFrame> f = kmm::KMMFactory::create(k); if (!f) { printf("unreadable key message\n"); return 1; }
     uint8_t w[64]; p25::crypto::P25Crypto x; const char* out = sap == PDUSAP::ENC_USER_DATA ? "encrypted" : "clear";
+    if (k[0] == KMM_MessageType::NULL_CMD) {
+      // DVM's factory has no class for the message that ends an update; it is a bare header
+      struct Null : kmm::KMMFrame { uint32_t length() const override { return KMMFrame::length(); } bool decode(const uint8_t* d) override { return KMMFrame::decodeHeader(d); } void encode(uint8_t*) override {} } n;
+      n.decode(k); uint32_t len = ((k[1] << 8) | k[2]) + 3U;
+      printf("null %s mn=%u mackid=%u mac=%s rk=%u\n", out, n.getMessageNumber(), n.getMACKId(), n.verifyMAC(key, k, len) ? "good" : "bad", n.getResponseKind()); return 0;
+    }
+    std::unique_ptr<kmm::KMMFrame> f = kmm::KMMFactory::create(k); if (!f) { printf("unreadable key message\n"); return 1; }
     auto show = [&](UInt8Array p) { if (!p) { printf("-"); return; } for (int i = 0; i < 32; i++) printf("%02X", p[i]); };
     if (f->getMessageId() == KMM_MessageType::WARM_START_CMD) { auto* m = (kmm::KMMWarmStartCommand*)f.get(); kmm::KeyItem i = m->getKey(); i.getKey(w); printf("warm %s mn=%u kek=%u kid=%u key=", out, m->getMessageNumber(), m->getKEKKId(), i.kId()); show(x.decryptAES_TEK(ukek, w, 40)); printf("\n"); }
     else if (f->getMessageId() == KMM_MessageType::REKEY_CMD) { auto* m = (kmm::KMMRekeyCommand*)f.get(); for (auto& ks : m->getKeysets()) for (auto& i : ks.keys()) { kmm::KeyItem j = i; j.getKey(w); printf("rekey %s mn=%u kek=%u kid=%u key=", out, m->getMessageNumber(), m->getKId(), j.kId()); show(x.decryptAES_TEK(ukek, w, 40)); printf("\n"); } }

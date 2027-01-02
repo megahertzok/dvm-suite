@@ -701,7 +701,7 @@ class App(More, Fleet):
         t = self.read_conf('fne')
         g = lambda p: yamlform.get(t, p)
         out = dict(kmf=dict(enable=g('master.kmf.enable') and g('master.crypto_container.enable'), rsi=g('master.kmf.rsi'), warmStart=g('master.kmf.warmStart'),
-                            changeover=g('master.kmf.changeoverAfterRekey'), debug=g('master.kmf.debug'), overIp=self.over_ip(), ip=KMF_IP, ipPort=KMF_PORT), port=g('master.port'),
+                            changeover=g('master.kmf.changeoverAfterRekey'), endNull=yamlform.get(t, 'master.kmf.nullAfterUpdate', True), debug=g('master.kmf.debug'), overIp=self.over_ip(), ip=KMF_IP, ipPort=KMF_PORT), port=g('master.port'),
                    encrypted=g('master.encrypted'), peers=self.live().get('peers') or [], stats=self.live().get('stats'), tgs=[], err='')
         try:
             out['tgs'] = self.talkgroups()
@@ -728,7 +728,8 @@ class App(More, Fleet):
             'vtun.enable': ip, 'vtun.digitalMode': 'p25', 'vtun.address': KMF_IP, 'vtun.netmask': '255.255.255.0', 'vtun.broadcast': IPNET + '255',
             'master.packetData.ipPool.startAddress': IPNET + '200', 'master.packetData.ipPool.endAddress': IPNET + '250', 'master.kmf.otarPort': KMF_PORT if ip else 0,
             'master.kmf.enable': b('enable'), 'master.crypto_container.enable': b('enable'), 'master.kmf.rsi': _int(d.get('rsi'), 1, 9999999, 'KMF ID'),
-            'master.kmf.warmStart': b('warmStart'), 'master.kmf.changeoverAfterRekey': b('changeover'), 'master.kmf.debug': b('debug')}))
+            'master.kmf.warmStart': b('warmStart'), 'master.kmf.changeoverAfterRekey': b('changeover'), 'master.kmf.nullAfterUpdate': b('endNull'), 'master.kmf.debug': b('debug')},
+            create=True))     # nullAfterUpdate is newer than some installed files
         self._try_service('fne', 'restart')
 
     # ---- settings, raw files, history -------------------------------------

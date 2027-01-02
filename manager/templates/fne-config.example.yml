@@ -244,6 +244,9 @@ master:
         warmStart: true
         # Flag indicating whether or not a keyset changeover should occur automatically after a rekey.
         changeoverAfterRekey: true
+        # Flag indicating whether or not a Null Command closes an update, after the changeover response
+        # or, with no changeover, after the rekey. Without it a Motorola radio keeps waiting on the KMF.
+        nullAfterUpdate: true
 
         # Flag indicating whether or not verbose debug logging for P25 OTAR KMF services is enabled.
         debug: false

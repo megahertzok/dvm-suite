@@ -281,6 +281,8 @@ class Core:
 
     def route(self, path, d, sid, ip):
         a = self.app
+        # who did something on the console, for its history: a browser on this network, a passkey from outside, or a token
+        who = 'API' if sid == 'token' else 'passkey' if ip == 'public' else 'dispatcher'
         if path == '/api/hello':
             return dict(claimed='admin' in a.settings, signedin=bool(sid), role=a.settings.get('role'), name=a.settings.get('name', ''), suite=a.settings.get('suite', '') if sid else '',
                         hub=self.hub.on() if sid else False, needcode=ip != 'suite', trust=ip == 'suite' and bool(a.settings.get('trust_center')), local=ip != 'public'), None
@@ -332,7 +334,8 @@ class Core:
             'audio/service': lambda: a.instances.act(str(d['id']), d['action']),
             'console': a.console.view, 'console/save': lambda: a.console.save(d), 'console/channel': lambda: a.console.channel_save(d), 'console/channel/delete': lambda: a.console.channel_delete(str(d['id'])),
             'console/page': lambda: a.console.page_save(d), 'console/page/delete': lambda: a.console.page_delete(d['id']), 'console/patch': lambda: a.console.patch(d), 'console/unpatch': lambda: a.console.unpatch(d['id']),
-            'console/clear': lambda: a.console.clear_alarm(d['id']),
+            'console/clear': lambda: a.console.clear_alarm(d['id'], d.get('who') or who), 'console/ack': lambda: a.console.ack_alarm(d['id'], d.get('who') or who),
+            'console/monitor': lambda: a.console.monitor(d.get('rid'), d.get('seconds', 10)),
             'cal/start': lambda: a.cal_start(d.get('freq')), 'cal/sweep': lambda: a.cal_sweep(bool(d.get('stop'))), 'cal/tx': lambda: a.cal_tx(d.get('on'), d.get('offset')), 'cal/keep': lambda: a.cal_keep(d), 'cal/poll': a.cal_poll, 'cal/send': lambda: a.cal_send(str(d.get('keys', ''))), 'cal/stop': a.cal_stop,
             'feeds': a.feeds_get, 'feeds/save': lambda: a.feeds_save(d), 'tokens/delete': lambda: a.token_delete(d['id']),
             'hub': self.hub.list, 'hub/invite': lambda: self.invite(d), 'hub/remove': lambda: self.hub.remove(d['id']),

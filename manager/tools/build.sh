@@ -9,7 +9,7 @@ W=$(mktemp -d)
 git clone -q https://github.com/DVMProject/dvmhost "$W/dvmhost"
 git -C "$W/dvmhost" checkout -q "$COMMIT"
 # the same fixes dvm-job makes; a newer DVM may have its own
-for f in "$HERE"/fixes/*.patch; do
+for f in $(ls "$HERE"/fixes/*.patch | sort -V); do
   git -C "$W/dvmhost" apply "$f" || echo "::warning::$(basename "$f") no longer applies. Check whether DVM fixed it."
 done
 cmake -S "$W/dvmhost" -B "$W/dvmhost/build" -DENABLE_TUI_SUPPORT=0 -DCMAKE_BUILD_TYPE=Release >/dev/null

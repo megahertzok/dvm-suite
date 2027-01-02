@@ -38,10 +38,12 @@ OTAR = [
      'Sent {n} key(s), waiting on the radio', ''),
     (r'CHANGEOVER_CMD.*RSI = (?P<rid>\d+)', 'change', 'wait', 'Told the radio to switch to the new keys', ''),
     (r'CHANGEOVER_RSP.*llId = (?P<rid>\d+)', 'change', 'ok', 'Radio switched to the new keys', ''),
+    (r'NULL_CMD \(Null Command\), update complete.*RSI = (?P<rid>\d+)', 'done', 'ok', 'Told the radio the update is over', ''),
     (r'Warm-Start acknowledgment timed out; beginning Rekey, RSI = (?P<rid>\d+)', 'warm', 'fail', 'No answer to the warm start in 30 seconds',
      'The radio may not be hearing the hotspot. Check signal and tuning, and check the UKEK matches.'),
     (r'rekey transaction timed out, RSI = (?P<rid>\d+)', 'ack', 'fail', 'No confirmation from the radio in 30 seconds',
-     'Check signal and tuning, then try again. If the temporary key was accepted, the UKEK is right.'),
+     'Check signal and tuning, then try again. If the temporary key was accepted, the UKEK is right. A radio that took every block and said nothing '
+     'dropped the message as a replay: DVM programs before build 10 count from 3 again after an FNE restart. Leave Warm start on until the update.'),
     (r'no common AES TEK available for MAC, RSI = (?P<rid>\d+)', 'send', 'fail', 'No AES-256 voice key to send',
      'Add at least one AES-256 voice key under Keys, and check the radio\'s allowed key list.'),
     (r'aborting rekey, no KEK.*RSI = (?P<rid>\d+)', 'ukek', 'fail', 'No key to protect the rekey with', 'Add a UKEK for this radio under Keys.'),
@@ -88,6 +90,11 @@ DATAPEER = re.compile(r'P25, Data Call (Start|End), peer = (\d+), (?:llId|srcId)
 # what dvmhost logs when a radio answers over the air: op $80 check, $FF inhibit, $FE uninhibit
 TSDU_RF = re.compile(r'P25, TSDU .*?(IOSP_EXT_FNCT|IOSP_ACK_RSP|ISP_STS_Q_RSP|IOSP_STS_UPDT|IOSP_MSG_UPDT) \(.*?\)(?:, op = \$(\w+))?.*?(?:tgt|srcId) = (\d+)')
 EMERG = re.compile(r'P25, LDU1.*?srcId = (\d+), dstId = (\d+).*?emerg = 1')       # dvmhost's voice line with the emergency bit set
+# the orange button: an Emergency Alarm Request on the air, and the radio clearing it. dvmhost answers both with an acknowledgment.
+EMERG_TSDU = re.compile(r'P25, TSDU .*?ISP_EMERG_ALRM_REQ \(Emergency Alarm Request\).*?srcId = (\d+), dstId = (\d+)')
+EMERG_CANCEL = re.compile(r'P25, TSDU .*?ISP_CAN_SRV_REQ \(Cancel Service Request\), AIV = \d, serviceType = \$27, reason = \$00, srcId = (\d+)')
+# a line the FNE keeps for one of its sites: "U: 000100001 (  BP-LAB) I: 2027-01-02T11:13:58.053 (RF) P25, TSDU ..."
+RELAY = re.compile(r'^U: (\d+) \(\s*([^)]*)\) ([DIWEF]): (\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d\.\d+)\s+(?:\((\w+)\))?\s*(.*)$')
 OPS = {'80': 'radio check', 'FF': 'radio inhibit', 'FE': 'radio uninhibit', 'IOSP_ACK_RSP': 'call alert', 'ISP_STS_Q_RSP': 'status query', 'IOSP_STS_UPDT': 'status update', 'IOSP_MSG_UPDT': 'message'}
 COMMAND = re.compile(r'(radio check|radio inhibit|radio uninhibit|call alert|status query|radio monitor|radio dynamic regroup(?: cancel)?) (request|response) from (\d+) to (?:TG)?(\d+)|(ack response) from (\d+) to (\d+)|(status query response|status update) from (\d+)')
 
@@ -204,6 +211,14 @@ class Events:
         with self.lock:
             self.seq += 1
             if not m and not bare:
+                r = RELAY.match(line) if src == 'fne' else None
+                if r:
+                    # another site's log, kept by the FNE: an emergency there matters here too
+                    peer, site, lvl, d, t, tag, text = r.groups()
+                    at = self.stamp(d, t)
+                    self.lines[src].append(dict(n=self.seq, lvl=lvl, at=at, tag=tag or '', text='%s: %s' % (site.strip() or peer, text), site=int(peer)))
+                    self._emergencies(at, tag or '', text, int(peer))
+                    return
                 self.lines[src].append(dict(n=self.seq, lvl='', at=None, tag='', text=line))
                 return
             if m:
@@ -317,12 +332,30 @@ class Events:
             self.emit('rekey', at, dict(at=at, radio=rid, step=sid, state=state, text=title))
             return
 
+    def _emergencies(self, at, tag, text, site=None):
+        """Emergencies as dvmhost logs them: the alarm itself (a TSDU heard on the air), a voice call with the
+        emergency bit, and the radio clearing its alarm. The FNE echoes an alarm back to every site as a network
+        TSDU, so only what arrived over the air counts."""
+        if 'TSDU' in text:
+            if tag != 'RF':
+                return
+            m = EMERG_TSDU.search(text)
+            if m:
+                self.radios.setdefault(int(m[1]), {}).update(last=at, what='emergency')
+                self.emit('emergency', at, dict(src=int(m[1]), dst=int(m[2]), at=at, kind='alarm', site=site))
+                return
+            m = EMERG_CANCEL.search(text)
+            if m:
+                self.emit('emergency', at, dict(src=int(m[1]), at=at, cancel=True, site=site))
+            return
+        m = EMERG.search(text)
+        if m:
+            self.emit('emergency', at, dict(src=int(m[1]), dst=int(m[2]), at=at, kind='voice', site=site))
+
     def _host(self, at, lvl, tag, text):
         if 'PDU (Packet Data Unit)' in text:
             self._lost(at, text)
-        m = EMERG.search(text)
-        if m:
-            self.emit('emergency', at, dict(src=int(m[1]), dst=int(m[2]), at=at))
+        self._emergencies(at, tag, text)
         if lvl in 'EF':
             self.last['host_error'] = (at, text)
         if 'Modem Ready' in text:

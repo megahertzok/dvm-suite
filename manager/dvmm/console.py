@@ -15,7 +15,7 @@ WebSocket, here to browser:  binary 0x01, channel number, 4-byte radio ID, PCM
                              text {"ev": "hello", "me": id, ...view}   first
                                   {"ev": "call", n, src, on, ...}
                                   {"ev": "ptt", n, on, by, name, what}
-                                  {"ev": "emergency", tg, src, n, on}
+                                  {"ev": "emergency", tg, src, n, on, ack}  on: the radio's alarm stands; ack: who acknowledged it
                                   {"ev": "channels", ...view}         when the list changes
 """
 import base64, collections, hashlib, itertools, json, re, socket, struct, threading, time
@@ -227,13 +227,49 @@ class Console:
         self.app.instances.delete(p['id'])
         self.refresh()
 
-    def clear_alarm(self, iid):
-        self.alarms.pop(str(iid), None)
+    # ---- emergencies: the orange button ------------------------------------------
+    # The radio's alarm is answered over the air by dvmhost itself, the moment it is heard; that is the
+    # acknowledgment the radio waits for. What happens here is for the dispatcher: the alarm stays on
+    # the screen until somebody acknowledges it (who and when go into the history), and is cleared by
+    # the dispatcher or by the radio clearing its own emergency.
+    def _alarm(self, iid):
+        a = self.alarms.get(str(iid))
+        if not a:
+            raise UserError('There is no emergency on that channel.')
+        return a
+
+    def _chan(self, iid):
+        return next(((n, i) for n, i in enumerate(self.channels()) if i['id'] == str(iid)), (None, {}))
+
+    def ack_alarm(self, iid, who):
+        a = self._alarm(iid)
+        if not a.get('ack'):
+            a.update(ack=who or 'dispatcher', ackAt=time.time())
+            n, i = self._chan(iid)
+            self.history.append(dict(at=time.time(), n=n, id=str(iid), tg=i.get('tg'), src=a['src'], emergency='ack', by=a['ack']))
+        self.broadcast(json.dumps(dict(ev='emergency', id=str(iid), src=a['src'], on=True, ack=a['ack'])))
+        return dict(alarm=a)
+
+    def clear_alarm(self, iid, who=None):
+        a = self.alarms.pop(str(iid), None)
+        if a:
+            n, i = self._chan(iid)
+            self.history.append(dict(at=time.time(), n=n, id=str(iid), tg=i.get('tg'), src=a['src'], emergency='clear', by=who or 'dispatcher'))
         self.broadcast(json.dumps(dict(ev='emergency', id=str(iid), on=False)))
+
+    def monitor(self, rid, seconds):
+        """Radio monitor: the radio keys up on its own, so the dispatcher hears what is going on around it."""
+        mult = max(1, min(3, (_int(seconds, 1, 30, 'Seconds') + 9) // 10))
+        return self.app.radio_command(dict(command='monitor', rid=rid, txMult=mult))
 
     # ---- what the logs say: emergencies ----------------------------------------
     def _on_event(self, kind, d):
         if kind != 'emergency':
+            return
+        if d.get('cancel'):
+            for iid, a in list(self.alarms.items()):
+                if a['src'] == d['src']:
+                    self.clear_alarm(iid, 'the radio')
             return
         for n, i in enumerate(self.channels()):
             if i.get('tg') == d.get('dst'):
@@ -241,9 +277,9 @@ class Console:
                 if a and a['src'] == d['src'] and time.time() - a['at'] < 30:
                     a['at'] = time.time()
                     return
-                self.alarms[i['id']] = dict(src=d['src'], at=time.time())
-                self.history.append(dict(at=time.time(), n=n, id=i['id'], tg=i.get('tg'), src=d['src'], emergency=True))
-                self.broadcast(json.dumps(dict(ev='emergency', n=n, id=i['id'], tg=i.get('tg'), src=d['src'], on=True)))
+                self.alarms[i['id']] = dict(src=d['src'], at=time.time(), kind=d.get('kind') or 'alarm', site=d.get('site'))
+                self.history.append(dict(at=time.time(), n=n, id=i['id'], tg=i.get('tg'), src=d['src'], emergency=True, kind=d.get('kind') or 'alarm'))
+                self.broadcast(json.dumps(dict(ev='emergency', n=n, id=i['id'], tg=i.get('tg'), src=d['src'], on=True, kind=d.get('kind') or 'alarm')))
 
     # ---- audio from the bridges -----------------------------------------------
     def refresh(self):

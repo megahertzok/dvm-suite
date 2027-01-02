@@ -43,7 +43,7 @@ You can give a machine its own password there. You can also let it fetch voice k
 
 ## Radio commands
 
-**Radios** sends radio check, call alert, inhibit, uninhibit and rekey to one radio or to every radio you tick, at the site where the radio was last heard, and shows the answers under **Recent commands**. This needs DVM programs build 7 on the site (dvmhost passes them on a conventional channel; the released one drops them) and build 8 on the FNE for **Rekey now**.
+**Radios** sends radio check, call alert, radio monitor, inhibit, uninhibit and rekey to one radio or to every radio you tick, at the site where the radio was last heard, and shows the answers under **Recent commands**. This needs DVM programs build 7 on the site (dvmhost passes them on a conventional channel; the released one drops them), build 8 on the FNE for **Rekey now**, and build 10 on both for **Radio monitor**.
 
 Inhibit is for a radio you know is lost or stolen. It stops working until it gets an uninhibit, and its user sees nothing. For a radio you cannot reach, use **Lost or stolen** under **Manage** instead, then give the other radios new voice keys.
 

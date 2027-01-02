@@ -308,6 +308,24 @@ try:
     ws.close()
     h = until(lambda: api('console', pre=N)['history']); ok('the console keeps a history of calls', h and h[0]['tg'] in (1, 2) and 'seconds' in h[-1], h)
     p3 = api('console/patch', pre=N, a=r['id'], b=r2['id']); ok('a console patch is refused while a patch already ties them', 'already in a patch' in p3.get('error', ''), p3)
+
+    # ---- the orange button. dvmhost answers the radio on the air by itself; the console shows it until a dispatcher
+    # acknowledges it and it is cleared, here or by the radio. The lines are what dvmhost logs, written to its log.
+    hostlog = until(lambda: sorted(__import__('glob').glob(T + '/pi/log/HOST-*.log')))[-1]
+    said = lambda text: open(hostlog, 'a').write('I: %s.000 (RF) P25, TSDU (Trunking System Data Unit), TSBKO, %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), text))
+    said('ISP_EMERG_ALRM_REQ (Emergency Alarm Request), specialInfo1 = $00, specialInfo2 = $00, srcId = 48207, dstId = 2')
+    al = until(lambda: [c for c in api('console', pre=N)['channels'] if c['alarm']]); ok('an emergency alarm heard on the air lights its channel', al and al[0]['tg'] == 2 and al[0]['alarm']['src'] == 48207 and al[0]['alarm']['kind'] == 'alarm', al)
+    h = api('console', pre=N)['history']; ok('and goes into the history', h and h[-1].get('emergency') is True and h[-1]['src'] == 48207, h[-2:])
+    open(hostlog, 'a').write('I: %s.000 (NET) P25, TSDU (Trunking System Data Unit), TSBKO, ISP_EMERG_ALRM_REQ (Emergency Alarm Request), srcId = 48207, dstId = 2\n' % time.strftime('%Y-%m-%d %H:%M:%S'))
+    time.sleep(1.5); ok('the FNE echoing it back over the network does not ring twice', len([x for x in api('console', pre=N)['history'] if x.get('emergency') is True]) == 1)
+    ack = api('console/ack', pre=N, id=al[0]['id']); ok('a dispatcher acknowledges it, by name', ack.get('alarm', {}).get('ack') == 'dispatcher' and api('console', pre=N)['channels'][1]['alarm']['ack'] == 'dispatcher', ack)
+    ok('the history says who', any(x.get('emergency') == 'ack' and x.get('by') == 'dispatcher' for x in api('console', pre=N)['history']))
+    said('ISP_CAN_SRV_REQ (Cancel Service Request), AIV = 1, serviceType = $27, reason = $00, srcId = 48207, dstId = 8388610')
+    ok('the radio clearing its emergency clears the console', until(lambda: not any(c['alarm'] for c in api('console', pre=N)['channels'])) and any(x.get('emergency') == 'clear' and x.get('by') == 'the radio' for x in api('console', pre=N)['history']), api('console', pre=N)['history'][-3:])
+    ok('acknowledging an alarm that is gone is refused', 'no emergency' in api('console/ack', pre=N, id=al[0]['id'])['error'])
+    mon = api('console/monitor', pre=N, rid=48207, seconds=20); ok('radio monitor reaches the FNE and waits on the radio', mon.get('state') == 'pending', mon)
+    ok('a monitor that is already waiting is refused', 'already pending' in api('console/monitor', pre=N, rid=48207, seconds=10).get('error', ''))
+    ok('the Radios page lists it as sent', any(c['what'] == 'monitor' and c['dir'] == 'sent' for c in api('commands', pre=N)['sent']), api('commands', pre=N)['sent'])
     ok('remove the channels', api('console/channel/delete', pre=N, id=r['id']) == {} and api('console/channel/delete', pre=N, id=r2['id']) == {} and api('console', pre=N)['channels'] == [])
     ok('remove the page', api('console/page/delete', pre=N, id=pg['id']) == {} and api('console', pre=N)['pages'] == [])
 

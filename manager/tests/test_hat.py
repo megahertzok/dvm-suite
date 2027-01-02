@@ -7,7 +7,7 @@ The board hands dvmhost a radio's data registration, the way an APX sends it
 before a rekey over IP, then checks that the answer is really put on the air.
 DVM as released logs "transmitting" on a simplex board and sends nothing.
 """
-import http.cookiejar, json, os, pty, random, subprocess, sys, tempfile, threading, time, tty, urllib.error, urllib.request
+import glob, http.cookiejar, json, os, pty, random, subprocess, sys, tempfile, threading, time, tty, urllib.error, urllib.request
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 bindir, AIR, T, PORT, PW = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), tempfile.mkdtemp(), 18447, 'correct horse battery'
 
@@ -152,6 +152,7 @@ try:
                     return dict(p.split('=') for p in x.split() if '=' in p)
     time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(air('hello', 48207, 0x293, 1)))
     w = until(lambda: heard('warm clear'), 15); ok('the KMF sends a temporary key the UKEK opens', w and w['kek'] == str(k['kid']) and len(w['key']) == 64, w)
+    ok('its message number starts above anything an earlier run could have used, so the radio takes it', w and int(w['mn']) >= 4096, w and w['mn'])
     # a weak signal: the radio's answer arrives damaged, so DVM asks for just those blocks
     info = lambda f: dict(p.split('=') for p in air('blocks', f.hex()).split())
     frames = lambda fmt, sap=None: [f for f in list(hat.sent) if len(f) > 27 and len(set(f)) > 1 and info(f).get('fmt') == fmt and sap in (None, info(f).get('sap'))]
@@ -181,6 +182,11 @@ try:
     ok('the switch message really goes on the air, under the key the radio just took', sw and (sw['outer'], sw['mackid'], sw['mac']) == ('1001', '1001', 'good'), (sw, [x['text'] for x in seen('KMM')[-4:]]))
     time.sleep(2); hat.hear(bytes.fromhex(air('switched', 48207, 0x293, 4, '5A' * 32, 1001, sw['mn'])))
     ok('the radio says it switched, and the rekey is over', until(lambda: seen('CHANGEOVER_RSP'), 15) and until(lambda: any('switched' in s['title'] for r in api('rekeys')['rekeys'] for s in r['steps']), 10), api('rekeys'))
+    nl = until(lambda: heard('null', '5A' * 32), 15)
+    ok('then the radio is told the update is over: a Null Command, signed and numbered under its voice key', nl and (nl['mackid'], nl['mac'], nl['rk']) == ('1001', 'good', '0') and int(nl['mn']) > int(sw['mn']), (nl, [x['text'] for x in seen('KMM')[-3:]]))
+    ok('and the page says so', until(lambda: any('update is over' in s['title'] for r in api('rekeys')['rekeys'] for s in r['steps']), 10), api('rekeys'))
+    kept = glob.glob(T + '/**/kmf-message-numbers.dat', recursive=True)
+    ok('the message numbers are kept for the next run, beside the key file', kept and '48207 %d' % (int(nl['mn']) + 1) in open(kept[0]).read(), (kept, kept and open(kept[0]).read()))
     for n, name, req in ((7, 'in the clear', air('hello', 48207, 0x293, 7)), (9, 'encrypted with its voice key', air('ehello', 48207, 0x293, 9, '5A' * 32, 1001))):
         time.sleep(3); hat.sent.clear(); hat.hear(bytes.fromhex(req))
         w2 = until(lambda: heard('warm clear'), 15); ok('asks again, ' + name, w2 and len(w2['key']) == 64, [x['text'] for x in seen('KMM')[-4:]])
@@ -202,6 +208,12 @@ try:
     ok('a call alert goes on the air', until(lambda: [x for x in tsdus() if 'lco=1f' in x and 'dst=48207' in x], 10), tsdus())
     hat.sent.clear(); api('radios/command', command='inhibit', rid=48207)
     ok('an inhibit goes on the air', until(lambda: [x for x in tsdus() if 'lco=24' in x and 'func=127' in x], 10), tsdus())
+    hat.sent.clear(); r = api('radios/command', command='monitor', rid=48207, txMult=2); ok('a radio monitor is accepted', r.get('state') == 'pending', r)
+    ok('and goes on the air, for 20 seconds', until(lambda: [x for x in tsdus() if 'lco=1d' in x and 'monitor=48207' in x and 'txmult=2' in x], 10), tsdus())
+    # the orange button: on a simplex board, DVM as released logs the acknowledgment and never sends it
+    time.sleep(1); hat.sent.clear(); hat.hear(bytes.fromhex(air('emerg', 48207, 0x293, 1)))
+    ok('an emergency alarm is acknowledged on the air, to the radio', until(lambda: [x for x in tsdus() if 'lco=20' in x and 'svc=27' in x and 'to=48207' in x], 10), tsdus())
+    ok('and the Radios page heard it', until(lambda: any(x['rid'] == 48207 and x.get('what') == 'emergency' for x in api('radios')['radios']), 5), api('radios')['radios'])
     time.sleep(1); hat.sent.clear(); r = api('radios/command', command='rekey', rid=48207); ok('the KMF can start a rekey itself', 'error' not in r, r)
     w3 = until(lambda: heard('warm clear'), 15); ok('a warm start goes out with no request from the radio', w3 and len(w3['key']) == 64, [x['text'] for x in seen('KMM')[-3:]])
     ok('a second one is refused while the first waits', 'already' in api('radios/command', command='rekey', rid=48207).get('error', ''))

@@ -45,14 +45,14 @@ Think before you patch an encrypted talkgroup to a clear one. Everything said on
 - **Alert**, **Warble** and **Pulse** send a tone for as long as you hold them, with the microphone muted and the tone heard at the desk. **Send page** sends the page's tones on its channels and stops by itself; speak after it.
 - **Replay** plays the last call on that channel again, on the select speaker.
 - A channel with a call on it turns blue and names the radio; one you are transmitting on turns red. Each channel has its own volume and mute.
-- **Emergency**: when a radio on a channel sends one, a red banner names it, the channel throbs, and the select speaker beeps. **Clear** takes it down. The emergency comes from the site's own log, so the site has to be this machine or send its log here with verbose voice logging on.
+- **Emergency**: when a radio on a channel presses its orange button (an emergency alarm) or keys up in emergency (an emergency call), a red banner names it, the channel throbs, and the select speaker beeps. The radio itself is answered over the air by dvmhost the moment the alarm is heard; that is the acknowledgment its screen waits for, and it needs DVM programs build 10 on a simplex site. On the console the alarm stays up until someone presses **Acknowledge**, which writes who and when into the history, and comes down with **Clear** or when the radio clears its own emergency. **Monitor** opens the radio's microphone for 10, 20 or 30 seconds, heard as an ordinary call, with nothing shown on the radio. The emergency comes from the site's log: this machine's own, or a site that logs through the FNE.
 - **Cross-mute other consoles** stops another console's transmissions from playing here, which matters when two desks are in earshot.
 - **Patch** ties two channels together with a DVM-Patch made on the spot, for every radio on the system, until you unpatch. It shows under Bridges and patches too.
 - **History** lists calls as they end, with the talker's name and length, and emergencies in red. Clicking one selects its channel.
 
 Audio is 8 kHz, 16-bit, 20 ms at a time, which is what the vocoder works in. The console needs the page at an https address, because browsers only give the microphone to one; your own network's address and the remote address both qualify. Several browsers can be open at once; each hears everything, and a transmission from one is marked on the others.
 
-What it is not: a trunking console, a recorder beyond the last call, or a replacement for DVM's own console programs. It does not page or inhibit radios; use **Radios** for that.
+What it is not: a trunking console, a recorder beyond the last call, or a replacement for DVM's own console programs. It does not call-alert or inhibit radios; use **Radios** for that.
 
 ## Check it
 

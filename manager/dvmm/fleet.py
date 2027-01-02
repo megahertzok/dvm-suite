@@ -9,7 +9,9 @@ from .base import UserError, _int
 from .rest import RestError
 
 RETRY_GAP = 600          # Motorola's KMF offers a radio one retry per 10 minutes, once it is heard
-COMMANDS = {'check': 'Radio check', 'page': 'Call alert', 'inhibit': 'Inhibit', 'uninhibit': 'Uninhibit', 'status-query': 'Status query', 'rekey': 'Rekey'}
+COMMANDS = {'check': 'Radio check', 'page': 'Call alert', 'monitor': 'Radio monitor', 'inhibit': 'Inhibit', 'uninhibit': 'Uninhibit', 'status-query': 'Status query', 'rekey': 'Rekey'}
+# what DVM's REST API calls each one
+REST_NAMES = {'monitor': 'radio-monitor'}
 ACRONYMS = {'nac', 'rssi', 'tx', 'rx', 'id', 'ip', 'udp', 'tcp', 'rest', 'rpc', 'ssl', 'kmf', 'dmr', 'p25', 'nxdn', 'cw', 'tsbk', 'cc', 'tdma', 'fdma', 'otar', 'psk', 'mac', 'ha',
             'acl', 'rid', 'tg', 'tgid', 'mfid', 'ber', 'dc', 'afc', 'tsdu', 'pdu', 'lc', 'rf', 'ptt', 'cos', 'cor', 'uart', 'csbk', 'rcch', 'lcn', 'gps', 'ssid', 'api', 'sdr', 'fne', 'dfsi', 'tia'}
 # Where a setting belongs on the page, by the start of its path. First match wins.
@@ -186,13 +188,16 @@ class Fleet:
             r = self.fne.put('/p25/kmf/rekey', dict(dstId=rid, peerId=peer))
             self.events.note_command(rid, 'rekey', time.time())
             return r
-        body = dict(command=cmd, dstId=rid)
+        body = dict(command=REST_NAMES.get(cmd, cmd), dstId=rid)
+        if cmd == 'monitor':
+            # how long the radio keys up: 1 to 3, in units of 10 seconds
+            body['txMult'] = _int(d.get('txMult', 1), 1, 3, 'Monitor length')
         if peer:
             body['peerId'] = peer
         if 'fne' in self.roles():
             r = self.fne.put('/p25/rid', body)
         elif 'host' in self.roles():
-            r = self.host.put('/p25/rid', dict(command=cmd, dstId=rid))
+            r = self.host.put('/p25/rid', {k: v for k, v in body.items() if k != 'peerId'})
         else:
             raise UserError('This machine runs neither DVM-FNE nor DVM-Host.')
         self.events.note_command(rid, cmd, time.time())
